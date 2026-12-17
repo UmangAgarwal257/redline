@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Local data
+.redline-cache/
+agent/evals/results/
+agent/evals/workspace/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store

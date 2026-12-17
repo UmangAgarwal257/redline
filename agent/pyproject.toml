@@ -1,0 +1,23 @@
+[project]
+name = "redline"
+version = "0.1.0"
+description = "AI pull request reviewer with a reproducible eval harness"
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2.14.4",
+    "rich>=15.0.0",
+    "typer>=0.29.5",
+    "unidiff>=1.0.1",
+]
+
+[project.scripts]
+redline = "redline:main"
+
+[build-system]
+requires = ["uv_build>=0.12.23,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]

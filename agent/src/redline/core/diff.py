@@ -1,0 +1,87 @@
+"""Turn a git diff into structured data the reviewer can reason about.
+
+Two things matter here:
+1. The model needs to see changed code *with new-file line numbers*, so its
+   comments point at real lines.
+2. GitHub only accepts inline comments on lines that appear in the diff
+   (added or unchanged context lines on the new side). We record those
+   "commentable" lines so we never post a comment GitHub would reject.
+"""
+
+import subprocess
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from unidiff import PatchSet
+
+from redline.core.lang import detect_language, is_ignored
+
+
+@dataclass
+class Hunk:
+    new_start: int
+    new_end: int
+    # (new-file line number or None for removed lines, marker "+", "-" or " ", text)
+    lines: list[tuple[int | None, str, str]] = field(default_factory=list)
+
+
+@dataclass
+class FileDiff:
+    path: str
+    language: str | None
+    is_new: bool
+    hunks: list[Hunk] = field(default_factory=list)
+    added_lines: set[int] = field(default_factory=set)
+    commentable_lines: set[int] = field(default_factory=set)
+
+    def render(self) -> str:
+        """The diff as the model sees it: each new-side line prefixed by its number."""
+        out = [f"### {self.path}" + (" (new file)" if self.is_new else "")]
+        for hunk in self.hunks:
+            out.append(f"@@ lines {hunk.new_start}-{hunk.new_end} @@")
+            for number, marker, text in hunk.lines:
+                label = f"{number:>5}" if number is not None else "     "
+                out.append(f"{label} {marker} {text}")
+        return "\n".join(out)
+
+
+def git_diff(repo: Path, base: str, head: str) -> str:
+    """The diff a PR from `head` into `base` shows: changes since their merge base."""
+    result = subprocess.run(
+        ["git", "-C", str(repo), "diff", "--no-color", "--no-ext-diff", "-U3", f"{base}...{head}"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return result.stdout
+
+
+def parse_diff(diff_text: str) -> list[FileDiff]:
+    """Parse unified diff text into reviewable files, skipping deletions, binaries and generated files."""
+    files: list[FileDiff] = []
+    for patched in PatchSet(diff_text):
+        path = patched.path
+        if patched.is_removed_file or patched.is_binary_file or is_ignored(path):
+            continue
+        fd = FileDiff(path=path, language=detect_language(path), is_new=patched.is_added_file)
+        for h in patched:
+            hunk = Hunk(new_start=h.target_start, new_end=h.target_start + max(h.target_length - 1, 0))
+            for line in h:
+                text = line.value.rstrip("\n")
+                if line.is_added:
+                    hunk.lines.append((line.target_line_no, "+", text))
+                    fd.added_lines.add(line.target_line_no)
+                    fd.commentable_lines.add(line.target_line_no)
+                elif line.is_removed:
+                    hunk.lines.append((None, "-", text))
+                elif line.is_context:
+                    hunk.lines.append((line.target_line_no, " ", text))
+                    fd.commentable_lines.add(line.target_line_no)
+            fd.hunks.append(hunk)
+        if fd.added_lines:
+            files.append(fd)
+    return files
+
+
+def load_diff(repo: Path, base: str, head: str) -> list[FileDiff]:
+    return parse_diff(git_diff(repo, base, head))
