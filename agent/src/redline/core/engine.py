@@ -4,6 +4,7 @@ so the eval numbers describe exactly what users get."""
 from dataclasses import dataclass
 from pathlib import Path
 
+from redline.core.context import gather_context
 from redline.core.diff import FileDiff, load_diff
 from redline.core.llm import LLM
 from redline.core.models import ReviewResult
@@ -20,15 +21,23 @@ class ReviewConfig:
 
 def review(repo: Path, base: str, head: str, config: ReviewConfig, llm: LLM | None = None) -> ReviewResult:
     files = load_diff(repo, base, head)
-    return review_files(files, config, llm)
+    return review_files(files, config, llm, repo=repo, head=head)
 
 
-def review_files(files: list[FileDiff], config: ReviewConfig, llm: LLM | None = None) -> ReviewResult:
+def review_files(
+    files: list[FileDiff],
+    config: ReviewConfig,
+    llm: LLM | None = None,
+    *,
+    repo: Path | None = None,
+    head: str | None = None,
+) -> ReviewResult:
     llm = llm or LLM(config.model, api_key=config.api_key)
     result = ReviewResult(model=config.model)
 
     for batch in batch_files(files):
-        raw = review_batch(llm, batch)
+        context = gather_context(repo, head, batch) if config.use_context and repo and head else None
+        raw = review_batch(llm, batch, context)
         kept, dropped = validate_locations(raw, batch)
         result.comments.extend(kept)
         result.dropped.extend(dropped)
