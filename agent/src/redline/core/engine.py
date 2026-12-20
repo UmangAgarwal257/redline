@@ -5,10 +5,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from redline.core.context import gather_context
+from redline.core.critique import apply_limits, verify
 from redline.core.diff import FileDiff, load_diff
 from redline.core.llm import LLM
 from redline.core.models import ReviewResult
-from redline.core.review import batch_files, review_batch, validate_locations
+from redline.core.review import batch_files, build_user_prompt, review_batch, validate_locations
 
 
 @dataclass
@@ -17,6 +18,8 @@ class ReviewConfig:
     api_key: str | None = None
     use_context: bool = True
     use_critique: bool = True
+    min_confidence: float = 0.6
+    max_comments: int = 5
 
 
 def review(repo: Path, base: str, head: str, config: ReviewConfig, llm: LLM | None = None) -> ReviewResult:
@@ -34,15 +37,21 @@ def review_files(
 ) -> ReviewResult:
     llm = llm or LLM(config.model, api_key=config.api_key)
     result = ReviewResult(model=config.model)
+    candidates = []
 
     for batch in batch_files(files):
         context = gather_context(repo, head, batch) if config.use_context and repo and head else None
         raw = review_batch(llm, batch, context)
         kept, dropped = validate_locations(raw, batch)
-        result.comments.extend(kept)
         result.dropped.extend(dropped)
+        if config.use_critique:
+            kept, dropped = verify(llm, kept, build_user_prompt(batch, context))
+            result.dropped.extend(dropped)
+        candidates.extend(kept)
 
-    result.comments.sort(key=lambda c: (c.path, c.line))
+    final, dropped = apply_limits(candidates, files, config.min_confidence, config.max_comments)
+    result.comments = sorted(final, key=lambda c: (c.path, c.line))
+    result.dropped.extend(dropped)
     result.calls = llm.usage.calls
     result.cached_calls = llm.usage.cached_calls
     result.cost_usd = llm.usage.cost_usd

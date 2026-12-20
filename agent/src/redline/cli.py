@@ -31,6 +31,8 @@ def review_cmd(
     model: str = typer.Option(None, help="LiteLLM model id, e.g. gemini/gemini-2.5-flash. Defaults to $REDLINE_MODEL."),
     context: bool = typer.Option(True, help="Pull in related code from the repo."),
     critique: bool = typer.Option(True, help="Run the second pass that drops weak comments."),
+    min_confidence: float = typer.Option(0.6, help="Drop comments less confident than this."),
+    max_comments: int = typer.Option(5, help="Post at most this many comments."),
     as_json: bool = typer.Option(False, "--json", help="Print the raw result as JSON."),
     show_dropped: bool = typer.Option(False, help="Also list comments that were filtered out."),
 ) -> None:
@@ -38,7 +40,13 @@ def review_cmd(
     model = model or os.environ.get("REDLINE_MODEL")
     if not model:
         raise typer.BadParameter("pass --model or set REDLINE_MODEL in .env")
-    config = ReviewConfig(model=model, use_context=context, use_critique=critique)
+    config = ReviewConfig(
+        model=model,
+        use_context=context,
+        use_critique=critique,
+        min_confidence=min_confidence,
+        max_comments=max_comments,
+    )
     result = review(repo.resolve(), base, head, config)
     if as_json:
         print(result.model_dump_json(indent=2))

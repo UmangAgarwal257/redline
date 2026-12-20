@@ -56,13 +56,13 @@ def test_review_end_to_end_with_mock_model(make_repo, tmp_path):
     canned = json.dumps({"comments": [comment().model_dump(), comment(line=9).model_dump()]})
     llm = LLM("openai/gpt-4o-mini", cache_dir=tmp_path / "cache", extra={"mock_response": canned})
 
-    result = review_files(files, ReviewConfig(model=llm.model), llm)
+    result = review_files(files, ReviewConfig(model=llm.model, use_critique=False), llm)
 
     assert [(c.path, c.line) for c in result.comments] == [("stats.py", 3)]
     assert [d.reason for d in result.dropped] == ["line outside diff"]
     assert result.calls == 1 and result.cached_calls == 0
 
     # Same request again: served from the cache, no model call.
-    again = review_files(files, ReviewConfig(model=llm.model), llm)
+    again = review_files(files, ReviewConfig(model=llm.model, use_critique=False), llm)
     assert len(again.comments) == 1
     assert llm.usage.cached_calls == 1

@@ -34,6 +34,14 @@ class FileDiff:
     added_lines: set[int] = field(default_factory=set)
     commentable_lines: set[int] = field(default_factory=set)
 
+    def new_line_text(self, number: int) -> str | None:
+        """Text of a new-file line, if it appears in the diff."""
+        for hunk in self.hunks:
+            for n, _, text in hunk.lines:
+                if n == number:
+                    return text
+        return None
+
     def render(self) -> str:
         """The diff as the model sees it: each new-side line prefixed by its number."""
         out = [f"### {self.path}" + (" (new file)" if self.is_new else "")]
