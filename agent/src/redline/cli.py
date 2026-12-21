@@ -10,6 +10,7 @@ from rich.panel import Panel
 from rich.syntax import Syntax
 
 from redline.core.engine import ReviewConfig, review
+from redline.core.llm import LLMError
 from redline.core.models import ReviewResult
 
 app = typer.Typer(add_completion=False, help="Redline: an AI pull request reviewer.")
@@ -47,7 +48,11 @@ def review_cmd(
         min_confidence=min_confidence,
         max_comments=max_comments,
     )
-    result = review(repo.resolve(), base, head, config)
+    try:
+        result = review(repo.resolve(), base, head, config)
+    except LLMError as exc:
+        console.print(f"[bold red]Model call failed:[/bold red] {exc}")
+        raise typer.Exit(1) from None
     if as_json:
         print(result.model_dump_json(indent=2))
     else:

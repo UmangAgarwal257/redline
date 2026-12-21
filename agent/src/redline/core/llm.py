@@ -10,7 +10,10 @@
 
 import hashlib
 import json
+import logging
 import os
+import random
+import re
 import threading
 import time
 from dataclasses import dataclass
@@ -26,6 +29,23 @@ T = TypeVar("T", bound=BaseModel)
 
 litellm.suppress_debug_info = True
 litellm.drop_params = True  # ignore params a provider doesn't support instead of failing
+logging.getLogger("LiteLLM").setLevel(logging.ERROR)  # hide "dropping unsupported params" notices
+logging.getLogger("instructor").setLevel(logging.CRITICAL)  # failures are reported as LLMError instead
+
+# Temporary provider problems worth retrying. Anything else fails at once.
+RETRYABLE = (
+    litellm.RateLimitError,
+    litellm.ServiceUnavailableError,
+    litellm.InternalServerError,
+    litellm.Timeout,
+    litellm.APIConnectionError,
+)
+# Rate-limit errors that retrying can't fix: the account has no credit.
+PERMANENT_MARKERS = ("insufficient_quota", "no credits", "billing", "exceeded your current quota")
+
+
+class LLMError(Exception):
+    """A model call failed in a way the user needs to fix (key, credit, model name)."""
 
 DEFAULT_CACHE_DIR = Path(os.environ.get("REDLINE_CACHE_DIR", Path.cwd() / ".redline-cache"))
 
@@ -39,7 +59,18 @@ class Usage:
 
 
 class RateLimiter:
-    """Allows at most `rpm` calls per minute by spacing calls evenly."""
+    """Allows at most `rpm` calls per minute by spacing calls evenly.
+
+    One limiter is shared by every LLM object using the same model, so parallel
+    eval workers stay under the provider's limit together."""
+
+    _shared: dict[tuple[str, int | None], "RateLimiter"] = {}
+    _shared_lock = threading.Lock()
+
+    @classmethod
+    def for_model(cls, model: str, rpm: int | None) -> "RateLimiter":
+        with cls._shared_lock:
+            return cls._shared.setdefault((model, rpm), cls(rpm))
 
     def __init__(self, rpm: int | None):
         self.interval = 60.0 / rpm if rpm else 0.0
@@ -67,17 +98,17 @@ class LLM:
         cache: bool = True,
         cache_dir: Path = DEFAULT_CACHE_DIR,
         mode: instructor.Mode = instructor.Mode.JSON,
-        num_retries: int = 4,
+        retries: int = 5,
         extra: dict | None = None,
     ):
         self.model = model
         self.api_key = api_key
         self.usage = Usage()
-        self.limiter = RateLimiter(rpm if rpm is not None else _env_int("REDLINE_RPM"))
+        self.limiter = RateLimiter.for_model(model, rpm if rpm is not None else _env_int("REDLINE_RPM"))
         self.cache = diskcache.Cache(str(cache_dir)) if cache else None
         self.client = instructor.from_litellm(litellm.completion, mode=mode)
-        # LiteLLM retries rate limits (429) and overloaded providers (503) with backoff.
-        self.extra = {"num_retries": num_retries, **(extra or {})}
+        self.retries = retries
+        self.extra = extra or {}
 
     def structured(
         self,
@@ -93,17 +124,8 @@ class LLM:
             self.usage.cached_calls += 1
             return response_model.model_validate_json(hit)
 
-        self.limiter.wait()
         started = time.perf_counter()
-        obj, completion = self.client.chat.completions.create_with_completion(
-            model=self.model,
-            messages=messages,
-            response_model=response_model,
-            temperature=temperature,
-            max_retries=max_retries,
-            api_key=self.api_key,
-            **self.extra,
-        )
+        obj, completion = self._call_with_retries(messages, response_model, temperature, max_retries)
         self.usage.calls += 1
         self.usage.latency_s += time.perf_counter() - started
         self.usage.cost_usd += _cost(completion)
@@ -111,6 +133,31 @@ class LLM:
         if self.cache is not None:
             self.cache.set(key, obj.model_dump_json())
         return obj
+
+    def _call_with_retries(self, messages, response_model, temperature, max_retries):
+        for attempt in range(self.retries + 1):
+            self.limiter.wait()
+            try:
+                return self.client.chat.completions.create_with_completion(
+                    model=self.model,
+                    messages=messages,
+                    response_model=response_model,
+                    temperature=temperature,
+                    max_retries=max_retries,  # Instructor's retries: only for malformed JSON
+                    num_retries=0,  # we handle API retries here
+                    api_key=self.api_key,
+                    **self.extra,
+                )
+            except Exception as exc:
+                root = _provider_error(exc)
+                message = _short_message(root or exc)
+                if root is None or not isinstance(root, RETRYABLE) or _is_permanent(message):
+                    raise LLMError(f"{self.model}: {message}") from exc
+                if attempt == self.retries:
+                    raise LLMError(f"{self.model}: still failing after {self.retries} retries: {message}") from exc
+                # Exponential backoff with jitter: ~2s, 4s, 8s, 16s, 32s.
+                time.sleep(2 ** (attempt + 1) * (0.75 + random.random() / 2))
+        raise AssertionError("unreachable")
 
     def _cache_key(self, messages: list[dict], response_model: type[BaseModel], temperature: float) -> str:
         payload = json.dumps(
@@ -123,6 +170,34 @@ class LLM:
             sort_keys=True,
         )
         return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def _provider_error(exc: BaseException) -> BaseException | None:
+    """Find the LiteLLM error inside whatever Instructor wrapped it in."""
+    seen = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, (litellm.exceptions.APIError, litellm.exceptions.OpenAIError, *RETRYABLE)):
+            return current
+        current = current.__cause__ or current.__context__
+    return None
+
+
+def _is_permanent(message: str) -> bool:
+    lowered = message.lower()
+    return any(marker in lowered for marker in PERMANENT_MARKERS)
+
+
+def _short_message(exc: BaseException) -> str:
+    """One readable line instead of a provider's JSON blob."""
+    text = str(exc)
+    match = re.search(r'"message":\s*"([^"]+)"', text)
+    if match:
+        text = match.group(1)
+    text = re.sub(r"^litellm\.\w+:\s*", "", text)
+    text = re.sub(r"^\w+Exception\s*-\s*", "", text)
+    return " ".join(text.split())[:300]
 
 
 def _cost(completion) -> float:
