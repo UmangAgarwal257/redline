@@ -41,7 +41,8 @@ RETRYABLE = (
     litellm.APIConnectionError,
 )
 # Rate-limit errors that retrying can't fix: the account has no credit.
-PERMANENT_MARKERS = ("insufficient_quota", "no credits", "billing", "exceeded your current quota")
+# Gemini uses "exceeded your current quota" for per-minute limits too, so that alone is not permanent.
+PERMANENT_MARKERS = ("insufficient_quota", "no credits remaining")
 
 
 class LLMError(Exception):
