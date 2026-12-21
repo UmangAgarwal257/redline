@@ -139,6 +139,10 @@ def _is_guard(node: Node) -> bool:
 def _remove_guard(node: Node, src: bytes) -> list[Mutation]:
     # In Rust the `if` sits inside an expression statement; remove that whole statement.
     target = node.parent if node.parent is not None and node.parent.type == "expression_statement" else node
+    # Removing the only statement in a block would leave it empty, which most languages reject.
+    container = target.parent
+    if container is None or len([c for c in container.named_children if c.type != "comment"]) < 2:
+        return []
     line_start = src.rfind(b"\n", 0, target.start_byte) + 1
     line_end = src.find(b"\n", target.end_byte)
     line_end = len(src) if line_end == -1 else line_end + 1
@@ -160,4 +164,12 @@ def _line(node: Node) -> int:
 
 def _still_parses(lang: str, source: bytes) -> bool:
     root = parse(lang, source)
-    return root is not None and not root.has_error
+    if root is None or root.has_error:
+        return False
+    if lang == "python":
+        # tree-sitter is lenient (it accepts an empty `if` body); Python's own compiler is not.
+        try:
+            compile(source, "<mutant>", "exec", dont_inherit=True)
+        except (SyntaxError, ValueError):
+            return False
+    return True

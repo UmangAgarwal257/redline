@@ -100,3 +100,10 @@ def test_java_equals_becomes_reference_comparison():
     source = 'class C { boolean f(String s) { return s.equals("x"); } }'
     [m] = [m for m in find_mutations("java", source.encode()) if m.operator == "java_equals"]
     assert 'return s == "x";' in m.apply(source.encode()).decode()
+
+
+def test_never_empties_a_block():
+    # The inner guard is the only statement of the outer `if`; removing it would be invalid Python.
+    source = "def f(xs):\n    for x in xs:\n        if x:\n            if x > 3:\n                return x\n    return None\n"
+    guards = [m for m in find_mutations("python", source.encode()) if m.operator == "guard"]
+    assert guards == []
