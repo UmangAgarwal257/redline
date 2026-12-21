@@ -76,3 +76,21 @@ def test_manual_model_writes_request_then_reads_answer(tmp_path, monkeypatch):
 
     (tmp_path / "tester" / "answers" / f"{request.stem}.json").write_text('```json\n{"value": 4}\n```')
     assert llm.structured(messages, Answer).value == 4
+
+
+def test_spent_daily_quota_fails_immediately(no_sleep, monkeypatch):
+    import litellm
+
+    llm = LLM("gemini/x", cache=False, retries=3)
+
+    def daily(*args, **kwargs):
+        raise litellm.RateLimitError(
+            message="You exceeded your current quota. * Quota exceeded for metric: free_tier_requests, "
+                    "description: Generate content requests per day limit exceeded on Free Tier.",
+            llm_provider="gemini", model="x",
+        )
+
+    monkeypatch.setattr(llm.client.chat.completions, "create_with_completion", daily)
+    with pytest.raises(LLMError):
+        llm.structured([{"role": "user", "content": "hi"}], Answer)
+    assert no_sleep == []

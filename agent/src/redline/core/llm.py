@@ -45,6 +45,8 @@ RETRYABLE = (
 # Rate-limit errors that retrying can't fix: the account has no credit.
 # Gemini uses "exceeded your current quota" for per-minute limits too, so that alone is not permanent.
 PERMANENT_MARKERS = ("insufficient_quota", "no credits remaining")
+# A spent daily quota won't come back for hours, so retrying it only wastes time.
+DAILY_QUOTA_MARKERS = ("per day limit exceeded", "requests per day (rpd)", "perday")
 
 
 class LLMError(Exception):
@@ -113,6 +115,7 @@ class LLM:
         mode: instructor.Mode = instructor.Mode.JSON,
         retries: int = 5,
         timeout: float = 180.0,
+        cache_only: bool = False,
         extra: dict | None = None,
     ):
         self.model = model
@@ -124,6 +127,7 @@ class LLM:
         self.client = instructor.from_litellm(partial(litellm.completion, max_retries=0), mode=mode)
         self.retries = retries
         self.timeout = timeout  # seconds per request; a hung provider must not stall an eval
+        self.cache_only = cache_only  # evals: score what's cached, mark the rest pending
         self.extra = extra or {}
 
     def structured(
@@ -140,6 +144,8 @@ class LLM:
             self.usage.cached_calls += 1
             return response_model.model_validate_json(hit)
 
+        if self.cache_only:
+            raise PendingAnswer(f"{self.model}: not cached yet")
         if self.model.startswith("manual/"):
             obj = self._manual(key, messages, response_model)
             self.usage.calls += 1
@@ -200,7 +206,7 @@ class LLM:
             except Exception as exc:
                 root = _provider_error(exc)
                 message = _short_message(root or exc)
-                if root is None or not isinstance(root, RETRYABLE) or _is_permanent(message):
+                if root is None or not isinstance(root, RETRYABLE) or _is_permanent(message) or _daily_quota_spent(root):
                     raise LLMError(f"{self.model}: {message}") from exc
                 if attempt == self.retries:
                     raise LLMError(f"{self.model}: still failing after {self.retries} retries: {message}") from exc
@@ -259,6 +265,11 @@ def _provider_error(exc: BaseException) -> BaseException | None:
             return current
         current = current.__cause__ or current.__context__
     return None
+
+
+def _daily_quota_spent(exc: BaseException) -> bool:
+    text = str(exc).lower()
+    return any(marker in text for marker in DAILY_QUOTA_MARKERS)
 
 
 def _is_permanent(message: str) -> bool:

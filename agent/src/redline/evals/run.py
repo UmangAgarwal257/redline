@@ -67,9 +67,10 @@ class CaseResult:
     detail: list[dict] = field(default_factory=list)
 
 
-def score_case(case: Case, variant: str, model: str, judges: list[LLM], labels, repo: Path, base: str, head: str, rpm):
+def score_case(case: Case, variant: str, model: str, judges: list[LLM], labels, repo: Path, base: str, head: str, rpm,
+               cached_only: bool = False):
     config = ReviewConfig(model=model, **VARIANTS[variant])
-    llm = LLM(model, rpm=rpm)
+    llm = LLM(model, rpm=rpm, cache_only=cached_only)
     out = CaseResult(case.id, case.kind, case.operator, variant, case.lang, case.split)
     try:
         result = review(repo, base, head, config, llm)
@@ -168,6 +169,7 @@ def run(
     rpm: int = typer.Option(15, help="Max requests per minute to the reviewer model."),
     judge_rpm: int = typer.Option(15, help="Max requests per minute to each judge model."),
     tag: str = typer.Option("", help="Label for this run, kept in the results file (e.g. 'prompt-v2')."),
+    cached_only: bool = typer.Option(False, "--cached-only", help="Score only reviews already cached; the rest are pending."),
 ) -> None:
     load_dotenv(find_dotenv(usecwd=True))
     model = model or os.environ.get("REDLINE_MODEL")
@@ -188,7 +190,8 @@ def run(
     manual = model.startswith("manual/")
     with Progress(console=console) as progress, ThreadPoolExecutor(workers) as pool:
         task = progress.add_task(f"Reviewing with {model}", total=len(cases) * len(chosen))
-        futures = [pool.submit(score_case, c, v, model, judge_llms, labels, *prepared[c.id], rpm) for v in chosen for c in cases]
+        futures = [pool.submit(score_case, c, v, model, judge_llms, labels, *prepared[c.id], rpm, cached_only)
+                   for v in chosen for c in cases]
         for future in as_completed(futures):
             r = future.result()
             results.append(r)
@@ -197,7 +200,7 @@ def run(
             errors_in_a_row = errors_in_a_row + 1 if real_error else 0
             if real_error:
                 progress.console.print(f"[red]{r.case_id} ({r.variant}): {r.error}[/red]")
-            if errors_in_a_row >= 6 and not manual:
+            if errors_in_a_row >= 6 and not (manual or cached_only):
                 progress.console.print("[bold red]Too many errors in a row (quota?). Stopping.[/bold red]")
                 for f in futures:
                     f.cancel()
@@ -209,7 +212,7 @@ def run(
     disputed = [d for r in results for d in r.disputed]
     pending = sum(r.pending for r in results)
     if pending:
-        console.print(f"\n[yellow]{pending} case(s) are waiting for manual answers. Answer them, then run this again.[/yellow]")
+        console.print(f"\n[yellow]{pending} case(s) are pending (not cached, or waiting for manual answers). Run again to fill them in.[/yellow]")
     if disputed:
         console.print(f"\n[yellow]{len(disputed)} disputed judgement(s) need a tie-break (counted as misses for now).[/yellow]")
 
