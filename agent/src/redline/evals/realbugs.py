@@ -8,7 +8,7 @@ needed from us.
 
     uv run python -m redline.evals.realbugs --lang go --count 10
 
-Download the source files first (see agent/evals/sources/README.md).
+Download the source files first (see agent/evals/README.md).
 """
 
 import json
