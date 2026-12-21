@@ -63,3 +63,9 @@ class ReviewResult(BaseModel):
     cached_calls: int = 0
     cost_usd: float = 0.0
     latency_s: float = 0.0
+
+
+class PlainReviewOutput(BaseModel):
+    """ReviewOutput without the analysis field, for models that reason natively (Claude)."""
+
+    comments: list[ReviewComment] = Field(default_factory=list)

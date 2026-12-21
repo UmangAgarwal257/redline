@@ -66,3 +66,18 @@ def test_review_end_to_end_with_mock_model(make_repo, tmp_path):
     again = review_files(files, ReviewConfig(model=llm.model, use_critique=False), llm)
     assert len(again.comments) == 1
     assert llm.usage.cached_calls == 1
+
+
+def test_claude_models_are_not_asked_to_write_out_their_reasoning(make_repo):
+    from redline.core.models import PlainReviewOutput, ReviewOutput
+    from redline.core.review import review_messages
+
+    repo, base, head = make_repo({"stats.py": BASE}, {"stats.py": HEAD})
+    files = load_diff(repo, base, head)
+    for model in ("anthropic/claude-sonnet-5-5", "claude-opus-5-5", "openrouter/anthropic/claude-sonnet-5-5"):
+        messages, output = review_messages(model, files, None)
+        assert output is PlainReviewOutput
+        assert "analysis" not in messages[0]["content"]
+        assert "analysis" not in PlainReviewOutput.model_json_schema()["properties"]
+    messages, output = review_messages("gemini/gemini-3.5-flash-lite", files, None)
+    assert output is ReviewOutput and "write your working in the `analysis` field" in messages[0]["content"]

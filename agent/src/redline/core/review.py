@@ -2,7 +2,7 @@
 
 from redline.core.diff import FileDiff
 from redline.core.llm import LLM
-from redline.core.models import DroppedComment, ReviewComment, ReviewOutput
+from redline.core.models import DroppedComment, PlainReviewOutput, ReviewComment, ReviewOutput
 
 # Roughly 4 characters per token. Keeps each request well inside small context windows.
 MAX_CHARS_PER_REQUEST = 60_000
@@ -61,18 +61,33 @@ def batch_files(files: list[FileDiff], max_chars: int = MAX_CHARS_PER_REQUEST) -
     return batches
 
 
-def review_batch(llm: LLM, files: list[FileDiff], context: str | None = None, extra_instructions: str = "") -> list[ReviewComment]:
+WORKING_NOTES = "How to review (write your working in the `analysis` field before listing comments):"
+NATIVE_THINKING = "How to review (think it through before answering):"
+
+
+def reasons_natively(model: str) -> bool:
+    """Claude models think before answering on their own, and shouldn't be asked to write
+    their reasoning into the output, so they get the plain output format instead."""
+    name = model.lower()
+    return name.startswith(("anthropic/", "claude")) or "/claude" in name
+
+
+def review_messages(model: str, files: list[FileDiff], context: str | None, extra_instructions: str = ""):
+    """The review request for `model`: (messages, output type)."""
     system = SYSTEM_PROMPT
+    output = ReviewOutput
+    if reasons_natively(model):
+        system = system.replace(WORKING_NOTES, NATIVE_THINKING)
+        output = PlainReviewOutput
     if extra_instructions:
         system += f"\n\nRepository guidance from the maintainers:\n{extra_instructions}"
-    out = llm.structured(
-        [
-            {"role": "system", "content": system},
-            {"role": "user", "content": build_user_prompt(files, context)},
-        ],
-        ReviewOutput,
-    )
-    return out.comments
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": build_user_prompt(files, context)}]
+    return messages, output
+
+
+def review_batch(llm: LLM, files: list[FileDiff], context: str | None = None, extra_instructions: str = "") -> list[ReviewComment]:
+    messages, output = review_messages(llm.model, files, context, extra_instructions)
+    return llm.structured(messages, output).comments
 
 
 def validate_locations(
