@@ -9,6 +9,7 @@ and turned into real git commits on demand by `materialize`, using git's
 low-level commands so nothing is checked out and cases can run in parallel.
 """
 
+import hashlib
 import os
 import random
 import subprocess
@@ -34,9 +35,32 @@ REPOS: dict[str, list[tuple[str, str]]] = {
         ("click", "https://github.com/pallets/click"),
         ("requests", "https://github.com/psf/requests"),
     ],
+    "javascript": [
+        ("express", "https://github.com/expressjs/express"),
+        ("dayjs", "https://github.com/iamkun/dayjs"),
+    ],
+    "typescript": [
+        ("zod", "https://github.com/colinhacks/zod"),
+        ("ky", "https://github.com/sindresorhus/ky"),
+    ],
+    "go": [
+        ("cobra", "https://github.com/spf13/cobra"),
+        ("chi", "https://github.com/go-chi/chi"),
+    ],
+    "rust": [
+        ("bytes", "https://github.com/tokio-rs/bytes"),
+        ("fd", "https://github.com/sharkdp/fd"),
+    ],
+    "java": [
+        ("gson", "https://github.com/google/gson"),
+        ("jsoup", "https://github.com/jhy/jsoup"),
+    ],
 }
 
-SKIP_DIRS = {"test", "tests", "testing", "docs", "doc", "examples", "example", "benchmarks", "scripts", "fixtures"}
+SKIP_DIRS = {
+    "test", "tests", "testing", "__tests__", "__mocks__", "testdata", "e2e", "docs", "doc", "examples", "example",
+    "benchmarks", "benches", "bench", "scripts", "fixtures", "vendor", "dist", "build",
+}
 MIN_LINES, MAX_LINES = 6, 60
 
 console = Console()
@@ -45,7 +69,7 @@ app = typer.Typer(add_completion=False)
 
 class Case(BaseModel):
     id: str
-    kind: Literal["seeded", "clean"]
+    kind: Literal["seeded", "clean", "real"]
     lang: str
     repo: str
     url: str
@@ -59,6 +83,20 @@ class Case(BaseModel):
     bug_line: int | None = None  # line of the planted bug in the PR's version of the file
     original_line: str | None = None
     mutated_line: str | None = None
+    # Real bugs (kind="real"): a PR that reverses a real fix, so it reintroduces the bug.
+    source: str | None = None  # e.g. "swe-bench-verified", "multi-swe-bench"
+    title: str | None = None  # the issue or fix PR title
+    fix_patch: str | None = None  # the real fix; the case's PR is its reverse
+    bug_lines: list[int] | None = None  # lines in the PR's version where the bug is
+
+    @property
+    def split(self) -> str:
+        """Fixed half of the cases: tune prompts on "dev", report "test"."""
+        return "test" if int(hashlib.sha1(self.id.encode()).hexdigest()[:8], 16) % 2 else "dev"
+
+    @property
+    def target_lines(self) -> list[int]:
+        return self.bug_lines or ([self.bug_line] if self.bug_line else [])
 
 
 # ---------------------------------------------------------------- repositories
@@ -73,18 +111,29 @@ def git(repo: Path, *args: str, input: bytes | None = None, env: dict | None = N
 
 
 def ensure_repo(name: str, url: str, commit: str | None = None) -> tuple[Path, str]:
-    """Shallow-clone a repo into the workspace (once). Returns (path, commit sha)."""
+    """Fetch one commit of a repo into the workspace (default: its latest). Returns (path, sha).
+
+    Fetching single commits with --depth 1 keeps big projects (Django, Vue) cheap:
+    no history and no other branches are downloaded.
+    """
     path = WORKSPACE / name
-    if not path.exists():
-        WORKSPACE.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["git", "clone", "-q", "--depth", "1", url, str(path)], check=True)
+    if not (path / ".git").exists():
+        path.mkdir(parents=True, exist_ok=True)
+        git(path, "init", "-q")
+        git(path, "remote", "add", "origin", url)
     if commit:
         try:
             git(path, "cat-file", "-e", f"{commit}^{{commit}}")
         except subprocess.CalledProcessError:
-            git(path, "fetch", "-q", "--depth", "1", "origin", commit)
+            git(path, "fetch", "-q", "--depth", "1", "--no-tags", "origin", commit)
         return path, commit
-    return path, git(path, "rev-parse", "HEAD")
+    try:
+        return path, git(path, "rev-parse", "refs/redline/latest")
+    except subprocess.CalledProcessError:
+        git(path, "fetch", "-q", "--depth", "1", "--no-tags", "origin", "HEAD")
+        sha = git(path, "rev-parse", "FETCH_HEAD")
+        git(path, "update-ref", "refs/redline/latest", sha)
+        return path, sha
 
 
 # ------------------------------------------------------------------- building
@@ -97,7 +146,8 @@ def _skip_path(path: str) -> bool:
         is_ignored(path)
         or any(p.lower() in SKIP_DIRS for p in parts[:-1])
         or name.startswith("test_")
-        or name.endswith(("_test.py", "_test.go", ".test.ts", ".test.js", ".spec.ts", ".spec.js", "Test.java"))
+        or name.endswith(("_test.py", "_test.go", ".test.ts", ".test.js", ".spec.ts", ".spec.js", "Test.java",
+                          "Tests.java", ".d.ts", ".min.js"))
         or name in {"setup.py", "conftest.py", "noxfile.py"}
     )
 
@@ -116,13 +166,25 @@ def candidate_functions(repo: Path, commit: str, lang: str):
             if node.type not in g.functions or _inside_function(node, g):
                 continue
             name = function_name(node)
-            if not name or name.startswith("test") or name.startswith("__"):
+            if not name or name.lower().startswith("test") or name.startswith("__") or _in_test_module(node):
                 continue
             outer = node.parent if node.parent is not None and node.parent.type == "decorated_definition" else node
             start, end = outer.start_point[0] + 1, outer.end_point[0] + 1
             if not MIN_LINES <= end - start + 1 <= MAX_LINES:
                 continue
             yield path, name, start, end, source, find_mutations(lang, source, node)
+
+
+def _in_test_module(node) -> bool:
+    """Rust keeps unit tests inside the source file, in `mod tests { ... }`."""
+    parent = node.parent
+    while parent is not None:
+        if parent.type == "mod_item":
+            name = parent.child_by_field_name("name")
+            if name is not None and name.text in (b"tests", b"test"):
+                return True
+        parent = parent.parent
+    return False
 
 
 def _inside_function(node, g) -> bool:
@@ -196,6 +258,8 @@ def _seeded_case(lang: str, index: int, entry: tuple, m: Mutation) -> Case:
 
 def materialize(case: Case) -> tuple[Path, str, str]:
     """Create the case's base and head commits in its repo. Returns (repo, base_sha, head_sha)."""
+    if case.kind == "real":
+        return _materialize_real(case)
     repo, commit = ensure_repo(case.repo, case.url, case.commit)
     source = subprocess.run(["git", "-C", str(repo), "show", f"{commit}:{case.path}"], capture_output=True, check=True).stdout
     lines = source.splitlines(keepends=True)
@@ -207,6 +271,33 @@ def materialize(case: Case) -> tuple[Path, str, str]:
     base = _commit_file(repo, commit, case.path, base_content, f"{case.id}: base")
     head = _commit_file(repo, base, case.path, head_content, f"Add {case.function}")
     return repo, base, head
+
+
+def _materialize_real(case: Case) -> tuple[Path, str, str]:
+    """base = the buggy commit with the real fix applied; head = the buggy code again.
+
+    So the PR (base -> head) undoes the fix: it reintroduces the real bug.
+    """
+    repo, buggy = ensure_repo(case.repo, case.url, case.commit)
+    env = _commit_env(repo, case.id)
+    try:
+        git(repo, "read-tree", buggy, env=env)
+        git(repo, "apply", "--cached", "--whitespace=nowarn", "-", input=case.fix_patch.encode(), env=env)
+        fixed_tree = git(repo, "write-tree", env=env)
+    finally:
+        Path(env["GIT_INDEX_FILE"]).unlink(missing_ok=True)
+    fixed = git(repo, "commit-tree", fixed_tree, "-p", buggy, "-m", f"{case.id}: fixed", env=env)
+    head = git(repo, "commit-tree", f"{buggy}^{{tree}}", "-p", fixed, "-m", case.title or case.id, env=env)
+    return repo, fixed, head
+
+
+def _commit_env(repo: Path, key: str) -> dict:
+    return {
+        "GIT_INDEX_FILE": str(repo / ".git" / f"redline-index-{os.getpid()}-{abs(hash(key))}"),
+        "GIT_AUTHOR_NAME": "redline-eval", "GIT_AUTHOR_EMAIL": "eval@redline.invalid",
+        "GIT_COMMITTER_NAME": "redline-eval", "GIT_COMMITTER_EMAIL": "eval@redline.invalid",
+        "GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z",
+    }
 
 
 def _find_mutation(case: Case, source: bytes) -> Mutation:
@@ -236,8 +327,12 @@ def _commit_file(repo: Path, parent: str, path: str, content: bytes, message: st
 
 
 def load_cases(lang: str) -> list[Case]:
-    path = DATA_DIR / f"{lang}.jsonl"
-    return [Case.model_validate_json(line) for line in path.read_text().splitlines() if line.strip()]
+    """All cases for a language: planted bugs and clean PRs, plus real bugs if built."""
+    cases = []
+    for path in (DATA_DIR / f"{lang}.jsonl", DATA_DIR / f"{lang}-real.jsonl"):
+        if path.exists():
+            cases += [Case.model_validate_json(line) for line in path.read_text().splitlines() if line.strip()]
+    return cases
 
 
 @app.command()

@@ -24,3 +24,6 @@ agent/evals/workspace/
 
 # GitHub App private keys
 *.pem
+
+# Downloaded benchmark data (re-downloadable)
+agent/evals/sources/
