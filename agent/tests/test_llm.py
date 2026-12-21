@@ -47,3 +47,16 @@ def test_short_message_extracts_provider_text():
 def test_rate_limiter_is_shared_per_model():
     assert RateLimiter.for_model("a", 10) is RateLimiter.for_model("a", 10)
     assert RateLimiter.for_model("a", 10) is not RateLimiter.for_model("b", 10)
+
+
+def test_hung_provider_is_cut_off_by_wall_clock(monkeypatch):
+    import threading
+
+    llm = LLM("openai/gpt-4o-mini", cache=False, retries=0, timeout=0.2)
+    release = threading.Event()
+    monkeypatch.setattr(llm.client.chat.completions, "create_with_completion", lambda **kw: release.wait(5))
+    started = llm_module.time.perf_counter()
+    with pytest.raises(LLMError, match="no response within"):
+        llm.structured([{"role": "user", "content": "hi"}], Answer)
+    release.set()
+    assert llm_module.time.perf_counter() - started < 2

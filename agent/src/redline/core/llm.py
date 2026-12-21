@@ -17,13 +17,15 @@ import re
 import threading
 import time
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import TypeVar
 
 import diskcache
 import instructor
 import litellm
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
+from tenacity import Retrying, retry_if_exception_type, stop_after_attempt
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -100,6 +102,7 @@ class LLM:
         cache_dir: Path = DEFAULT_CACHE_DIR,
         mode: instructor.Mode = instructor.Mode.JSON,
         retries: int = 5,
+        timeout: float = 180.0,
         extra: dict | None = None,
     ):
         self.model = model
@@ -107,8 +110,10 @@ class LLM:
         self.usage = Usage()
         self.limiter = RateLimiter.for_model(model, rpm if rpm is not None else _env_int("REDLINE_RPM"))
         self.cache = diskcache.Cache(str(cache_dir)) if cache else None
-        self.client = instructor.from_litellm(litellm.completion, mode=mode)
+        # max_retries=0 turns off the OpenAI client's own hidden retries; we retry in _call_with_retries.
+        self.client = instructor.from_litellm(partial(litellm.completion, max_retries=0), mode=mode)
         self.retries = retries
+        self.timeout = timeout  # seconds per request; a hung provider must not stall an eval
         self.extra = extra or {}
 
     def structured(
@@ -139,13 +144,20 @@ class LLM:
         for attempt in range(self.retries + 1):
             self.limiter.wait()
             try:
-                return self.client.chat.completions.create_with_completion(
+                return self._bounded(
+                    self.client.chat.completions.create_with_completion,
                     model=self.model,
                     messages=messages,
                     response_model=response_model,
                     temperature=temperature,
-                    max_retries=max_retries,  # Instructor's retries: only for malformed JSON
+                    # Instructor re-asks only when the JSON fails validation; API errors come to us.
+                    max_retries=Retrying(
+                        stop=stop_after_attempt(max_retries + 1),
+                        retry=retry_if_exception_type(ValidationError),
+                        reraise=True,
+                    ),
                     num_retries=0,  # we handle API retries here
+                    timeout=self.timeout,
                     api_key=self.api_key,
                     **self.extra,
                 )
@@ -159,6 +171,32 @@ class LLM:
                 # Exponential backoff with jitter: ~2s, 4s, 8s, 16s, 32s.
                 time.sleep(2 ** (attempt + 1) * (0.75 + random.random() / 2))
         raise AssertionError("unreachable")
+
+    def _bounded(self, fn, **kwargs):
+        """Run one request, giving up after `self.timeout` seconds of wall-clock time.
+
+        Libraries underneath (LiteLLM, the OpenAI client, Instructor) each have their
+        own retry and timeout behaviour, so we bound the total time here instead.
+        """
+        # A daemon thread, so an abandoned request never keeps the program from exiting.
+        outcome: dict = {}
+
+        def target():
+            try:
+                outcome["value"] = fn(**kwargs)
+            except BaseException as exc:  # noqa: BLE001 - re-raised in the caller's thread
+                outcome["error"] = exc
+
+        worker = threading.Thread(target=target, daemon=True)
+        worker.start()
+        worker.join(self.timeout)
+        if worker.is_alive():
+            raise litellm.Timeout(
+                message=f"no response within {self.timeout:.0f}s", model=self.model, llm_provider=self.model.split("/")[0]
+            )
+        if "error" in outcome:
+            raise outcome["error"]
+        return outcome["value"]
 
     def _cache_key(self, messages: list[dict], response_model: type[BaseModel], temperature: float) -> str:
         payload = json.dumps(
