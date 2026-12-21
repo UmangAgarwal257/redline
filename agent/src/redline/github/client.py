@@ -57,6 +57,16 @@ class GitHubClient:
         """A reply inside an inline review-comment thread."""
         return self._request("POST", f"/repos/{repo}/pulls/{number}/comments/{comment_id}/replies", json={"body": body})
 
+    def list_review_comments(self, repo: str, number: int) -> list[dict]:
+        """All inline review comments on a PR (first 300)."""
+        out: list[dict] = []
+        for page in (1, 2, 3):
+            batch = self._request("GET", f"/repos/{repo}/pulls/{number}/comments", params={"per_page": 100, "page": page})
+            out.extend(batch)
+            if len(batch) < 100:
+                break
+        return out
+
     def get_review_comment(self, repo: str, comment_id: int) -> dict:
         return self._request("GET", f"/repos/{repo}/pulls/comments/{comment_id}")
 

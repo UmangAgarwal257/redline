@@ -322,7 +322,7 @@ class _Run:
         return "ask: answered"
 
     def improve(self, docs: bool) -> str:
-        suggestions = improve.run(self.llm, self.pr_context(), docs=docs)
+        suggestions = improve.run(self.llm, self.pr_context(), docs=docs, taken=self._redline_bug_lines())
         label = "documentation suggestion" if docs else "improvement"
         if not suggestions:
             self.w._reply(self.gh, self.job, f"Redline has no {label}s for this PR.")
@@ -331,6 +331,24 @@ class _Run:
         body = f"**Redline** suggests {n} {label}{'s' if n != 1 else ''}. Each one can be committed with one click."
         self.gh.create_review(self.job.repo, self.job.pr_number, self.head, body, improve.review_comments(suggestions))
         return f"{'docs' if docs else 'improve'}: {n} suggestions"
+
+    def _redline_bug_lines(self) -> set[tuple[str, int]]:
+        """Lines where Redline's bug review already commented, so /improve doesn't repeat it."""
+        try:
+            comments = self.gh.list_review_comments(self.job.repo, self.job.pr_number)
+        except GitHubError:
+            return set()
+        lines = set()
+        for c in comments:
+            if c.get("user", {}).get("type") != "Bot" or "· Redline</sub>" not in (c.get("body") or ""):
+                continue
+            if any(f"{cat} · Redline</sub>" in c["body"] for cat in improve.ICON):
+                continue  # an earlier /improve suggestion, not a bug comment
+            end = c.get("line") or c.get("original_line")
+            start = c.get("start_line") or end
+            if end:
+                lines.update((c["path"], n) for n in range(start, end + 1))
+        return lines
 
     def changelog(self) -> str:
         entry = changelog.run(self.llm, self.pr_context())

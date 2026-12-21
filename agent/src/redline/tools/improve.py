@@ -40,7 +40,11 @@ class Suggestions(BaseModel):
     suggestions: list[Suggestion] = Field(default_factory=list)
 
 
-def run(llm: LLM, pr: PRContext, *, docs: bool = False, limit: int = 5) -> list[Suggestion]:
+def run(
+    llm: LLM, pr: PRContext, *, docs: bool = False, limit: int = 5, taken: set[tuple[str, int]] | None = None
+) -> list[Suggestion]:
+    """`taken` holds (path, line) pairs that already have a Redline bug comment: the
+    review owns those lines, so suggestions there would only repeat it."""
     out = llm.structured(pr.messages(DOCS_PROMPT if docs else IMPROVE_PROMPT), Suggestions)
     by_path = {f.path: f for f in pr.files}
     valid = []
@@ -49,6 +53,8 @@ def run(llm: LLM, pr: PRContext, *, docs: bool = False, limit: int = 5) -> list[
         start = s.start_line or s.line
         if fd is None or start > s.line or any(n not in fd.commentable_lines for n in range(start, s.line + 1)):
             continue  # GitHub only accepts suggestions on lines inside the diff
+        if taken and any((s.path, n) in taken for n in range(start, s.line + 1)):
+            continue  # the bug review already commented here
         checked = _check_fix(s, by_path.get(s.path))  # type: ignore[arg-type]
         if checked.suggested_fix is None:  # the fix wouldn't change anything
             continue

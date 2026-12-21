@@ -94,6 +94,7 @@ class FakeGitHub:
         self.base_sha = base_sha
         self.state = state
         self.body = body
+        self.review_comments: list[dict] = []
         self.calls: list[tuple[str, str, dict | None]] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -106,6 +107,8 @@ class FakeGitHub:
         if path == "/repos/octo/app/pulls/1" and request.method == "PATCH":
             self.body = body["body"]
             return httpx.Response(200, json={})
+        if path == "/repos/octo/app/pulls/1/comments" and request.method == "GET":
+            return httpx.Response(200, json=self.review_comments)
         if path.endswith("/reviews"):
             return httpx.Response(200, json={"id": 555})
         if "/statuses/" in path or path.endswith("/comments") or path.endswith("/replies") or path.endswith("/reactions"):
@@ -261,3 +264,16 @@ def test_worker_stays_quiet_when_nothing_found(conn, playground):
     assert fake.posted("/reviews") == []
     final = [b for b in fake.posted(head_sha) if b and "state" in b][-1]
     assert final == {"state": "success", "description": "No issues found", "context": "redline"}
+
+
+def test_improve_command_skips_lines_with_bug_comments(conn, playground):
+    repo, clone_base, base_sha, head_sha, fake = playground
+    fake.review_comments = [{"user": {"type": "Bot"}, "path": "stats.py", "line": 3,
+                             "body": "🟠 **Loop overruns**\n\n<sub>bug · confidence 95% · Redline</sub>"}]
+    suggestion = {"path": "stats.py", "line": 3, "category": "simplification", "title": "Use >=",
+                  "body": "x", "suggested_fix": "    for i in range(len(items)):", "confidence": 0.9}
+    db.enqueue(conn, 99, "octo/app", 1, "", "", kind="command", dedupe_key="700",
+               payload={"command": "improve", "args": "", "comment_id": 700, "source": "issue_comment"})
+    make_worker(conn, fake, clone_base, {**CANNED, "suggestions": [suggestion]}).run_once()
+    assert fake.posted("/reviews") == []
+    assert fake.posted("/issues/1/comments")[0]["body"] == "Redline has no improvements for this PR."

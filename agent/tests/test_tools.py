@@ -117,3 +117,11 @@ def test_docs_suggestions_must_keep_the_original_code(make_repo):
     ]}
     llm = LLM("openai/gpt-4o-mini", cache=False, extra={"mock_response": json.dumps(canned)})
     assert [s.title for s in improve.run(llm, pr, docs=True)] == ["good"]
+
+
+def test_improve_skips_lines_the_bug_review_owns(make_repo):
+    pr = _pr(make_repo)
+    canned = {"suggestions": [_suggestion(title="duplicate of a bug comment"), _suggestion(line=4, title="fresh",
+                              suggested_fix="        result += items[i]  # accumulate")]}
+    llm = LLM("openai/gpt-4o-mini", cache=False, extra={"mock_response": json.dumps(canned)})
+    assert [s.title for s in improve.run(llm, pr, taken={("stats.py", 3)})] == ["fresh"]
