@@ -57,3 +57,15 @@ def test_language_and_ignore_rules():
     assert is_ignored("web/node_modules/x/index.js")
     assert is_ignored("api/user.pb.go")
     assert not is_ignored("src/app.py")
+
+
+def test_deletion_only_change_is_kept(make_repo):
+    # Removing the empty-list guard is the bug; the PR adds no lines at all.
+    guarded = "def mean(items):\n    if not items:\n        return 0\n    return sum(items) / len(items)\n"
+    unguarded = "def mean(items):\n    return sum(items) / len(items)\n"
+    repo, base, head = make_repo({"m.py": guarded}, {"m.py": unguarded})
+    [fd] = load_diff(repo, base, head)
+    assert fd.added_lines == set()
+    assert fd.removed_at == {1}  # points at the line just above the removed guard
+    assert fd.changed_lines == {1}
+    assert "      -     if not items:" in fd.render()

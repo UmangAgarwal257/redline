@@ -27,7 +27,8 @@ Rules:
 - Comment only on problems you can tie to a concrete failure: say what input or situation breaks it.
 - Do NOT comment on style, naming, formatting, missing docs, missing tests, or "consider" suggestions.
 - Only comment on lines inside the diff. Prefer lines marked "+". Use the new-file line numbers shown at the left.
-- Lines marked "-" were removed; you may mention them to explain a bug, but never put a comment on them.
+- Lines marked "-" were removed. Removing code can itself be the bug (a deleted check, cleanup or error
+  handling). Never put a comment on a "-" line: comment on the nearest numbered line next to the removal.
 - If the change looks correct, return an empty list. Most good PRs deserve zero comments.
 - confidence must be honest: below 0.5 if you are guessing or missing context.
 - suggested_fix replaces exactly lines start_line..line (or just line). Keep the original indentation.

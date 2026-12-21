@@ -33,6 +33,12 @@ class FileDiff:
     hunks: list[Hunk] = field(default_factory=list)
     added_lines: set[int] = field(default_factory=set)
     commentable_lines: set[int] = field(default_factory=set)
+    # New-file lines next to where code was deleted. Deleting a check can be the bug.
+    removed_at: set[int] = field(default_factory=set)
+
+    @property
+    def changed_lines(self) -> set[int]:
+        return self.added_lines | self.removed_at
 
     def new_line_text(self, number: int) -> str | None:
         """Text of a new-file line, if it appears in the diff."""
@@ -79,21 +85,31 @@ def parse_diff(diff_text: str) -> list[FileDiff]:
         fd = FileDiff(path=path, language=detect_language(path), is_new=patched.is_added_file)
         for h in patched:
             hunk = Hunk(new_start=h.target_start, new_end=h.target_start + max(h.target_length - 1, 0))
+            last_new = max(h.target_start - 1, 1)
             for line in h:
                 text = line.value.rstrip("\n")
                 if line.is_added:
                     hunk.lines.append((line.target_line_no, "+", text))
                     fd.added_lines.add(line.target_line_no)
                     fd.commentable_lines.add(line.target_line_no)
+                    last_new = line.target_line_no
                 elif line.is_removed:
                     hunk.lines.append((None, "-", text))
+                    fd.removed_at.add(last_new)
                 elif line.is_context:
                     hunk.lines.append((line.target_line_no, " ", text))
                     fd.commentable_lines.add(line.target_line_no)
+                    last_new = line.target_line_no
             fd.hunks.append(hunk)
-        if fd.added_lines:
+        # Point each deletion at a line GitHub accepts comments on: the one before it, or else the one after.
+        fd.removed_at = {_nearest(n, fd.commentable_lines) for n in fd.removed_at if fd.commentable_lines}
+        if fd.added_lines or fd.removed_at:
             files.append(fd)
     return files
+
+
+def _nearest(n: int, lines: set[int]) -> int:
+    return n if n in lines else min(lines, key=lambda m: (abs(m - n), m))
 
 
 def load_diff(repo: Path, base: str, head: str, *, base_is_merge_base: bool = False) -> list[FileDiff]:

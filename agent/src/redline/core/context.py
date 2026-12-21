@@ -111,13 +111,13 @@ def gather_context(repo_path: Path, head: str, files: list[FileDiff], budget: in
             continue
         for node in walk(root):
             first, last = node.start_point[0] + 1, node.end_point[0] + 1
-            touched = any(first <= n <= last for n in fd.added_lines)
+            touched = any(first <= n <= last for n in fd.changed_lines)
             if not touched:
                 continue
             if node.type in g.functions and (name := function_name(node)) and _is_outermost_named(node, g):
                 enclosing.append(_snippet(repo, fd.path, first, last, f"function `{name}` containing changes"))
                 changed_functions.setdefault(name, fd.language)
-            elif node.type in g.calls and first in fd.added_lines:
+            elif node.type in g.calls and first in fd.changed_lines:
                 if (name := callee_name(node, g)) and name not in SKIP_NAMES and len(name) > 2:
                     called.setdefault(name, fd.language)
 
