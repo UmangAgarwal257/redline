@@ -1,6 +1,7 @@
 """Run the eval: review every case with each variant, score it, and print a table.
 
-    uv run python -m redline.evals.run --lang python
+    uv run python -m redline.evals.run run --lang python   # review, judge, score
+    uv run python -m redline.evals.run rescore             # re-apply labels, no model calls
 
 Variants switch pipeline stages on and off, so the table shows what each
 stage is worth:
@@ -81,7 +82,7 @@ def score_case(case: Case, variant: str, model: str, judges: list[LLM], labels, 
             if j.match:
                 out.true_comments += 1
             if j.disputed:
-                out.disputed.append({"key": j.key, "case": case.id, "description": case.description, **entry})
+                out.disputed.append({"key": j.key, "case": case.id, "description": case.description, "bug_line": case.bug_line, **entry})
         else:
             entry["match"] = False
         out.detail.append(entry)
@@ -204,6 +205,40 @@ def print_misses(results: list[CaseResult], variants: list[str]) -> None:
     for v in variants:
         missed = sorted(r.case_id for r in results if r.variant == v and r.kind == "seeded" and not r.caught and not r.error)
         console.print(f"[dim]{v}: missed {len(missed)} → {', '.join(missed) or 'none'}[/dim]")
+
+
+
+@app.command()
+def rescore(results_file: Path = typer.Argument(None, help="Defaults to the latest results file.")) -> None:
+    """Re-apply labels.jsonl to saved results, without calling any model."""
+    import json
+
+    path = results_file or sorted(RESULTS_DIR.glob("*.json"))[-1]
+    data = json.loads(path.read_text())
+    labels = load_labels()
+    results = []
+    for raw in data["results"]:
+        r = CaseResult(**raw)
+        r.true_comments = 0
+        r.disputed = []
+        for entry in r.detail:
+            if "key" not in entry:
+                continue
+            if entry["key"] in labels:
+                entry["match"] = labels[entry["key"]]
+            elif len(set(entry["votes"].values())) > 1:
+                r.disputed.append({"key": entry["key"], "case": r.case_id, **entry})
+            r.true_comments += bool(entry["match"])
+        r.caught = r.true_comments > 0
+        results.append(r)
+    chosen = data["variants"]
+    data["summary"] = {v: summarize([r for r in results if r.variant == v]) for v in chosen}
+    data["results"] = [asdict(r) for r in results]
+    data["disputed"] = [d for r in results for d in r.disputed]
+    path.write_text(json.dumps(data, indent=2))
+    print_table(data["model"], data["summary"])
+    print_misses(results, chosen)
+    console.print(f"[dim]{len(data['disputed'])} disputed left · updated {path.name}[/dim]")
 
 
 if __name__ == "__main__":
