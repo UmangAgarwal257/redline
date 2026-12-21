@@ -36,7 +36,8 @@ VARIANTS = {
     "context": dict(use_context=True, use_critique=False),
     "full": dict(use_context=True, use_critique=True),
 }
-DEFAULT_JUDGES = "gemini/gemini-3.5-flash-lite,groq/openai/gpt-oss-120b"
+# Two judges from different providers. Override with REDLINE_JUDGES in .env.
+DEFAULT_JUDGES = "gemini/gemini-3.5-flash-lite,groq/openai/gpt-oss-20b"
 
 console = Console()
 app = typer.Typer(add_completion=False)
@@ -121,7 +122,7 @@ def run(
     lang: str = typer.Option("python"),
     model: str = typer.Option(None, help="Reviewer model. Defaults to $REDLINE_MODEL."),
     variants: str = typer.Option(",".join(VARIANTS), help="Comma-separated variants to run."),
-    judges: str = typer.Option(DEFAULT_JUDGES, help="Comma-separated judge models."),
+    judges: str = typer.Option(None, help="Comma-separated judge models. Defaults to $REDLINE_JUDGES."),
     limit: int = typer.Option(0, help="Only run the first N cases (0 = all)."),
     workers: int = typer.Option(4, help="Cases reviewed in parallel."),
     rpm: int = typer.Option(15, help="Max requests per minute to the reviewer model."),
@@ -131,6 +132,7 @@ def run(
     model = model or os.environ.get("REDLINE_MODEL")
     if not model:
         raise typer.BadParameter("pass --model or set REDLINE_MODEL")
+    judges = judges or os.environ.get("REDLINE_JUDGES") or DEFAULT_JUDGES
     chosen = [v.strip() for v in variants.split(",")]
     judge_llms = [LLM(m.strip(), rpm=judge_rpm) for m in judges.split(",")]
     labels = load_labels()
