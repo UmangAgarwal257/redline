@@ -24,6 +24,18 @@ uv run --project agent python -m redline.evals.label show           # judge disa
 answers from `.../answers/`, so a person or an agent can act as the reviewer through the same
 pipeline. Run the command again after answering to continue (reviews, then critique).
 
+## Context retrieval (no model needed)
+
+Any model can only reason about code it's shown, so this measures Redline's own context step:
+
+```bash
+uv run --project agent python -m redline.evals.context_eval --lang all --show-misses
+```
+
+For every case it checks that the reviewer sees the function containing the bug (whole if up to
+80 lines; otherwise its signature and 15 lines either side of the bug) and the definitions of
+functions called within a line of the bug that exist in the repo's real source.
+
 ## Scoring
 
 A comment within 5 lines of the bug is judged by two models from different providers. Both must

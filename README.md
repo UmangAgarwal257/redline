@@ -14,8 +14,12 @@ provider through your own API key.
   Rust and Java, an LLM review pass and a critique pass that drops weak comments.
 - **GitHub App:** webhook server, Postgres job queue and worker that posts inline
   reviews with committable suggestions. Setup: [docs/github-app.md](docs/github-app.md).
-- **Eval harness:** real functions from open-source projects with planted bugs,
-  two-judge scoring, and a table comparing pipeline variants.
+- **Commands in PR comments:** `/review`, `/describe`, `/ask`, `/improve`, `/docs`,
+  `/changelog`, plus per-repo settings in `.redline.toml` and incremental reviews.
+- **Eval harness, six languages:** 200 cases from real open-source projects: planted
+  bugs, clean PRs, and real bugs from SWE-bench Verified and Multi-SWE-bench. Two-judge
+  scoring, a dev/test split, and a model-free check of context retrieval.
+  See [agent/evals/README.md](agent/evals/README.md).
 
 ## Layout
 
