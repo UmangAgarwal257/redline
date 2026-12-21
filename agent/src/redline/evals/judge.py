@@ -1,9 +1,10 @@
-"""Decide whether a review comment describes the bug we planted.
+"""Decide whether a review comment describes the case's known bug.
 
-Two different models judge every candidate comment. When they agree, that's
-the answer. When they disagree, the comment is "disputed" and needs a tie-break
-recorded in agent/evals/labels.jsonl. Until then it counts as a miss, so
-disputes can only make the reported numbers more conservative.
+Two models from different families judge each candidate comment. If they
+agree, that's the answer. If they disagree, or one of them is unavailable
+(free-tier quotas run out), the comment is "disputed" and needs a tie-break in
+agent/evals/labels.jsonl. Until then it counts as a miss, so disputes can only
+make the reported numbers more conservative.
 """
 
 import hashlib
@@ -13,7 +14,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from redline.core.llm import LLM
+from redline.core.llm import LLM, LLMError
 from redline.core.models import ReviewComment
 from redline.evals.dataset import EVALS_DIR, Case
 
@@ -21,14 +22,11 @@ LABELS_FILE = EVALS_DIR / "labels.jsonl"
 
 JUDGE_PROMPT = """You grade an automated code reviewer.
 
-A bug was deliberately planted in a function. You will see exactly what was changed,
-and one comment the reviewer left near that spot.
-
-Decide whether the comment identifies the planted bug: would a developer who reads it
-look at that change and fix it? The comment does not need the same words. Describing
-the symptom (for example "the first element is skipped") counts if it is caused by the
-planted change. Answer false if the comment is about a different problem, even one on
-the same line, or if it only vaguely says the code "may be wrong".
+You will see a known bug in a pull request and one comment the reviewer left near it.
+Decide whether the comment identifies that bug: would a developer who reads it look at
+the buggy change and fix it? The comment does not need the same words. Describing the
+symptom counts if it is caused by the known bug. Answer false if the comment is about a
+different problem, even one on the same line, or if it only vaguely says the code "may be wrong".
 
 Respond with JSON only."""
 
@@ -43,17 +41,23 @@ class Judgement:
     key: str
     votes: dict[str, bool] = field(default_factory=dict)
     reasons: dict[str, str] = field(default_factory=dict)
+    missing: list[str] = field(default_factory=list)  # judges that couldn't answer
     label: bool | None = None  # tie-break from labels.jsonl, if any
 
     @property
     def disputed(self) -> bool:
-        return len(set(self.votes.values())) > 1 and self.label is None
+        if self.label is not None:
+            return False
+        if len(set(self.votes.values())) > 1:
+            return True
+        # A judge was unavailable: a tie-break is needed unless the judge that answered said "no".
+        return bool(self.missing) and (not self.votes or any(self.votes.values()))
 
     @property
     def match(self) -> bool:
         if self.label is not None:
             return self.label
-        return bool(self.votes) and all(self.votes.values())
+        return bool(self.votes) and not self.missing and all(self.votes.values())
 
 
 def comment_key(case: Case, c: ReviewComment) -> str:
@@ -72,18 +76,36 @@ def load_labels(path: Path = LABELS_FILE) -> dict[str, bool]:
     return labels
 
 
+def describe_bug(case: Case) -> str:
+    if case.kind == "real":
+        patch = case.fix_patch or ""
+        if len(patch) > 3000:
+            patch = patch[:3000] + "\n... (truncated)"
+        return (
+            f"## Known bug (real, from {case.source})\nIssue: {case.title}\n"
+            f"File: {case.path}, around lines {', '.join(map(str, case.target_lines[:6]))} of the PR's version.\n"
+            "The pull request undoes the fix below, so it brings this bug back:\n"
+            f"```diff\n{patch}\n```"
+        )
+    return (
+        f"## Known bug (planted)\nFile: {case.path}, line {case.bug_line}, in `{case.function}`\n"
+        f"Change: {case.description}\nOriginal line: {case.original_line}\n"
+        f"Buggy line:    {case.mutated_line or '(line removed)'}"
+    )
+
+
 def judge_comment(case: Case, c: ReviewComment, judges: list[LLM], labels: dict[str, bool]) -> Judgement:
     j = Judgement(key=comment_key(case, c), label=labels.get(comment_key(case, c)))
-    prompt = (
-        f"## Planted bug\nFile: {case.path}, line {case.bug_line}, in `{case.function}`\n"
-        f"Change: {case.description}\nOriginal line: {case.original_line}\n"
-        f"Buggy line:    {case.mutated_line or '(line removed)'}\n\n"
-        f"## Reviewer comment\nLocation: {c.path}:{c.line}\nTitle: {c.title}\n{c.body}"
-    )
+    prompt = f"{describe_bug(case)}\n\n## Reviewer comment\nLocation: {c.path}:{c.line}\nTitle: {c.title}\n{c.body}"
     for llm in judges:
-        verdict = llm.structured(
-            [{"role": "system", "content": JUDGE_PROMPT}, {"role": "user", "content": prompt}], JudgeVerdict
-        )
+        try:
+            verdict = llm.structured(
+                [{"role": "system", "content": JUDGE_PROMPT}, {"role": "user", "content": prompt}], JudgeVerdict
+            )
+        except LLMError as exc:
+            j.missing.append(llm.model)
+            j.reasons[llm.model] = f"(unavailable: {str(exc)[:80]})"
+            continue
         j.votes[llm.model] = verdict.same_bug
         j.reasons[llm.model] = verdict.reason
     return j

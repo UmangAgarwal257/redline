@@ -50,6 +50,16 @@ PERMANENT_MARKERS = ("insufficient_quota", "no credits remaining")
 class LLMError(Exception):
     """A model call failed in a way the user needs to fix (key, credit, model name)."""
 
+
+class PendingAnswer(LLMError):
+    """A manual/ model has no answer file for this request yet; the request was written out."""
+
+
+# "manual/<name>" models answer from files instead of an API: each request is written to
+# <dir>/<name>/requests/<key>.md and its answer is read from <dir>/<name>/answers/<key>.json.
+# This lets a person or an agent act as the model, through exactly the same pipeline.
+MANUAL_DIR = Path(os.environ.get("REDLINE_MANUAL_DIR", Path.home() / ".redline-manual"))
+
 DEFAULT_CACHE_DIR = Path(os.environ.get("REDLINE_CACHE_DIR", Path.cwd() / ".redline-cache"))
 
 
@@ -130,6 +140,13 @@ class LLM:
             self.usage.cached_calls += 1
             return response_model.model_validate_json(hit)
 
+        if self.model.startswith("manual/"):
+            obj = self._manual(key, messages, response_model)
+            self.usage.calls += 1
+            if self.cache is not None:
+                self.cache.set(key, obj.model_dump_json())
+            return obj
+
         started = time.perf_counter()
         obj, completion = self._call_with_retries(messages, response_model, temperature, max_retries)
         self.usage.calls += 1
@@ -139,6 +156,25 @@ class LLM:
         if self.cache is not None:
             self.cache.set(key, obj.model_dump_json())
         return obj
+
+    def _manual(self, key: str, messages: list[dict], response_model: type[T]) -> T:
+        base = MANUAL_DIR / self.model.split("/", 1)[1]
+        answer = base / "answers" / f"{key}.json"
+        if answer.exists():
+            text = answer.read_text().strip()
+            if text.startswith("```"):  # tolerate a fenced answer
+                text = text.strip("`").removeprefix("json").strip()
+            return response_model.model_validate_json(text)
+        request = base / "requests" / f"{key}.md"
+        request.parent.mkdir(parents=True, exist_ok=True)
+        answer.parent.mkdir(parents=True, exist_ok=True)
+        parts = [f"# Request {key}\n"]
+        for m in messages:
+            parts.append(f"## {m['role'].upper()}\n\n{m['content']}\n")
+        schema = json.dumps(response_model.model_json_schema(), indent=1)
+        parts.append(f"## RESPONSE FORMAT\n\nReply with one JSON object matching this JSON Schema, and nothing else:\n\n```json\n{schema}\n```\n")
+        request.write_text("\n".join(parts))
+        raise PendingAnswer(f"{self.model}: waiting for {answer}")
 
     def _call_with_retries(self, messages, response_model, temperature, max_retries):
         for attempt in range(self.retries + 1):

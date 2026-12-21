@@ -60,3 +60,19 @@ def test_hung_provider_is_cut_off_by_wall_clock(monkeypatch):
         llm.structured([{"role": "user", "content": "hi"}], Answer)
     release.set()
     assert llm_module.time.perf_counter() - started < 2
+
+
+def test_manual_model_writes_request_then_reads_answer(tmp_path, monkeypatch):
+    from redline.core.llm import PendingAnswer
+
+    monkeypatch.setattr(llm_module, "MANUAL_DIR", tmp_path)
+    llm = LLM("manual/tester", cache=False)
+    messages = [{"role": "system", "content": "Be brief."}, {"role": "user", "content": "What is 2+2?"}]
+    with pytest.raises(PendingAnswer):
+        llm.structured(messages, Answer)
+    [request] = (tmp_path / "tester" / "requests").glob("*.md")
+    text = request.read_text()
+    assert "## SYSTEM\n\nBe brief." in text and "What is 2+2?" in text and '"value"' in text
+
+    (tmp_path / "tester" / "answers" / f"{request.stem}.json").write_text('```json\n{"value": 4}\n```')
+    assert llm.structured(messages, Answer).value == 4
