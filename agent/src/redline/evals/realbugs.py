@@ -15,7 +15,6 @@ import json
 import random
 import subprocess
 from collections import defaultdict
-from pathlib import Path
 
 import typer
 from rich.console import Console
@@ -29,17 +28,37 @@ MAX_CHANGED_LINES = 25
 MAX_HUNKS = 3
 
 # SWE-bench repos small enough to fetch one commit of cheaply.
-SWEBENCH_REPOS = {"psf/requests", "pallets/flask", "mwaskom/seaborn", "pylint-dev/pylint", "pytest-dev/pytest",
-                  "pydata/xarray", "sphinx-doc/sphinx"}
+SWEBENCH_REPOS = {
+    "psf/requests",
+    "pallets/flask",
+    "mwaskom/seaborn",
+    "pylint-dev/pylint",
+    "pytest-dev/pytest",
+    "pydata/xarray",
+    "sphinx-doc/sphinx",
+}
 
 MULTI_FILES = {
     "javascript": ["axios__axios", "expressjs__express", "iamkun__dayjs"],
     "typescript": ["darkreader__darkreader", "vuejs__core"],
     "go": ["grpc__grpc-go", "zeromicro__go-zero"],
-    "java": ["google__gson", "fasterxml__jackson-core", "mockito__mockito", "apache__dubbo",
-             "googlecontainertools__jib", "fasterxml__jackson-dataformat-xml"],
-    "rust": ["BurntSushi__ripgrep", "sharkdp__fd", "tokio-rs__bytes", "tokio-rs__tokio", "tokio-rs__tracing",
-             "sharkdp__bat", "rayon-rs__rayon"],
+    "java": [
+        "google__gson",
+        "fasterxml__jackson-core",
+        "mockito__mockito",
+        "apache__dubbo",
+        "googlecontainertools__jib",
+        "fasterxml__jackson-dataformat-xml",
+    ],
+    "rust": [
+        "BurntSushi__ripgrep",
+        "sharkdp__fd",
+        "tokio-rs__bytes",
+        "tokio-rs__tokio",
+        "tokio-rs__tracing",
+        "sharkdp__bat",
+        "rayon-rs__rayon",
+    ],
 }
 
 console = Console()
@@ -53,10 +72,17 @@ def load_records(lang: str) -> list[dict]:
 
         rows = pq.read_table(SOURCES / "swebench_verified.parquet").to_pylist()
         return [
-            {"repo": r["repo"], "commit": r["base_commit"], "patch": r["patch"], "id": r["instance_id"],
-             "title": r["problem_statement"].strip().splitlines()[0][:200], "order": r["created_at"],
-             "source": "swe-bench-verified"}
-            for r in rows if r["repo"] in SWEBENCH_REPOS
+            {
+                "repo": r["repo"],
+                "commit": r["base_commit"],
+                "patch": r["patch"],
+                "id": r["instance_id"],
+                "title": r["problem_statement"].strip().splitlines()[0][:200],
+                "order": r["created_at"],
+                "source": "swe-bench-verified",
+            }
+            for r in rows
+            if r["repo"] in SWEBENCH_REPOS
         ]
     records = []
     for stem in MULTI_FILES[lang]:
@@ -67,11 +93,17 @@ def load_records(lang: str) -> list[dict]:
         with path.open() as f:
             for line in f:
                 r = json.loads(line)
-                records.append({
-                    "repo": f"{r['org']}/{r['repo']}", "commit": r["base"]["sha"], "patch": r["fix_patch"],
-                    "id": r["instance_id"], "title": (r.get("title") or "")[:200], "order": int(r["number"]),
-                    "source": "multi-swe-bench",
-                })
+                records.append(
+                    {
+                        "repo": f"{r['org']}/{r['repo']}",
+                        "commit": r["base"]["sha"],
+                        "patch": r["fix_patch"],
+                        "id": r["instance_id"],
+                        "title": (r.get("title") or "")[:200],
+                        "order": int(r["number"]),
+                        "source": "multi-swe-bench",
+                    }
+                )
     return records
 
 
@@ -126,9 +158,20 @@ def build_real_cases(lang: str, count: int, seed: int = 7) -> list[Case]:
                 continue
             r, path, lines = q.pop(0)
             case = Case(
-                id=f"{lang}-real-{r['id']}", kind="real", lang=lang, repo=r["repo"].replace("/", "__"),
-                url=f"https://github.com/{r['repo']}", commit=r["commit"], path=path, function="",
-                start_line=0, end_line=0, source=r["source"], title=r["title"], fix_patch=r["patch"], bug_lines=lines,
+                id=f"{lang}-real-{r['id']}",
+                kind="real",
+                lang=lang,
+                repo=r["repo"].replace("/", "__"),
+                url=f"https://github.com/{r['repo']}",
+                commit=r["commit"],
+                path=path,
+                function="",
+                start_line=0,
+                end_line=0,
+                source=r["source"],
+                title=r["title"],
+                fix_patch=r["patch"],
+                bug_lines=lines,
             )
             try:
                 materialize(case)  # check it builds: the commit can be fetched and the fix applies

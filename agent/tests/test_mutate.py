@@ -56,7 +56,7 @@ SAMPLES = {
         "        if (s == null) {\n"
         "            return 0;\n"
         "        }\n"
-        "        if (!b && a < 3 || s.equals(\"x\")) { return xs[0] + (a - 1); }\n"
+        '        if (!b && a < 3 || s.equals("x")) { return xs[0] + (a - 1); }\n'
         "        return g(a, b) ? 1 : 0;\n"
         "    }\n"
         "}\n",

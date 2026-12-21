@@ -30,11 +30,59 @@ MAX_CALLERS = 6
 
 # Names so common that looking them up adds noise, not insight.
 SKIP_NAMES = {
-    "print", "len", "str", "int", "float", "bool", "list", "dict", "set", "tuple", "range", "isinstance",
-    "get", "set", "has", "add", "map", "filter", "push", "pop", "append", "extend", "join", "split", "format",
-    "log", "info", "debug", "warn", "error", "then", "catch", "toString", "equals", "hashCode",
-    "Println", "Printf", "Sprintf", "Errorf", "New", "make", "new", "unwrap", "expect", "clone", "into",
-    "to_string", "println", "format", "vec", "require", "constructor", "super", "self", "this",
+    "print",
+    "len",
+    "str",
+    "int",
+    "float",
+    "bool",
+    "list",
+    "dict",
+    "set",
+    "tuple",
+    "range",
+    "isinstance",
+    "get",
+    "has",
+    "add",
+    "map",
+    "filter",
+    "push",
+    "pop",
+    "append",
+    "extend",
+    "join",
+    "split",
+    "format",
+    "log",
+    "info",
+    "debug",
+    "warn",
+    "error",
+    "then",
+    "catch",
+    "toString",
+    "equals",
+    "hashCode",
+    "Println",
+    "Printf",
+    "Sprintf",
+    "Errorf",
+    "New",
+    "make",
+    "new",
+    "unwrap",
+    "expect",
+    "clone",
+    "into",
+    "to_string",
+    "println",
+    "vec",
+    "require",
+    "constructor",
+    "super",
+    "self",
+    "this",
 }
 
 
@@ -63,9 +111,7 @@ class Repo:
 
     def source(self, file: str) -> bytes | None:
         if file not in self._sources:
-            result = subprocess.run(
-                ["git", "-C", str(self.path), "show", f"{self.ref}:{file}"], capture_output=True
-            )
+            result = subprocess.run(["git", "-C", str(self.path), "show", f"{self.ref}:{file}"], capture_output=True)
             self._sources[file] = result.stdout if result.returncode == 0 else None
         return self._sources[file]
 
@@ -83,7 +129,7 @@ class Repo:
     def grep(self, name: str, lang: str) -> list[tuple[str, int]]:
         """(path, line) of whole-word matches for `name` in files of the same language family."""
         family = {"tsx": "typescript", "javascript": "typescript"}.get(lang, lang)
-        exts = [e for e, l in EXTENSIONS.items() if {"tsx": "typescript", "javascript": "typescript"}.get(l, l) == family]
+        exts = [ext for ext, lg in EXTENSIONS.items() if {"tsx": "typescript", "javascript": "typescript"}.get(lg, lg) == family]
         cmd = ["git", "-C", str(self.path), "grep", "-n", "-w", "-I", "--full-name", "-e", name, self.ref, "--"]
         cmd += [f"*{e}" for e in exts]
         result = subprocess.run(cmd, capture_output=True, text=True, errors="replace")

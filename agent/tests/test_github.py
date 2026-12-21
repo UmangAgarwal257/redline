@@ -12,10 +12,9 @@ from fastapi.testclient import TestClient
 from redline.api import create_app
 from redline.core.models import DroppedComment, ReviewResult
 from redline.github.auth import AppCredentials, InstallationTokens, app_jwt
-from redline.github.format import comment_body, review_comments, review_summary, status_description
 from redline.github.commands import parse_command
+from redline.github.format import comment_body, review_comments, review_summary, status_description
 from redline.github.webhook import parse_event, verify_signature
-
 from tests.test_review import comment
 
 SECRET = "test-secret"
@@ -34,8 +33,11 @@ def pr_payload(action="opened", draft=False, state="open") -> dict:
         "installation": {"id": 99},
         "repository": {"full_name": "octo/app"},
         "pull_request": {
-            "number": 7, "draft": draft, "state": state,
-            "head": {"sha": "h" * 40}, "base": {"sha": "b" * 40},
+            "number": 7,
+            "draft": draft,
+            "state": state,
+            "head": {"sha": "h" * 40},
+            "base": {"sha": "b" * 40},
         },
     }
 
@@ -91,8 +93,10 @@ def test_review_payload_single_and_multi_line():
 
 def test_summary_and_status():
     result = ReviewResult(
-        model="gemini/x", comments=[comment(severity="minor"), comment(severity="critical")],
-        dropped=[DroppedComment(comment=comment(), reason="r")], latency_s=12,
+        model="gemini/x",
+        comments=[comment(severity="minor"), comment(severity="critical")],
+        dropped=[DroppedComment(comment=comment(), reason="r")],
+        latency_s=12,
     )
     assert review_summary(result).startswith("**Redline** found 2 issues (most severe: critical).")
     assert "1 weaker finding filtered out" in review_summary(result)
@@ -134,7 +138,13 @@ def test_pull_request_events(event, payload, queued):
 def comment_payload(body: str, *, on_pr=True, bot=False, review=False, reply_to=None) -> dict:
     user = {"login": "redline-app[bot]" if bot else "octocat", "type": "Bot" if bot else "User"}
     comment = {"id": 501, "body": body, "user": user}
-    payload = {"action": "created", "installation": {"id": 99}, "repository": {"full_name": "octo/app"}, "sender": user, "comment": comment}
+    payload = {
+        "action": "created",
+        "installation": {"id": 99},
+        "repository": {"full_name": "octo/app"},
+        "sender": user,
+        "comment": comment,
+    }
     if review:
         comment.update(path="shop/a.py", line=12, diff_hunk="@@ -1 +1 @@\n+x = 1", in_reply_to_id=reply_to)
         payload["pull_request"] = {"number": 7, "head": {"sha": "h" * 40}}
@@ -160,9 +170,9 @@ def test_command_in_review_thread_carries_line_context():
 
 
 def test_parse_command():
-    assert parse_command("/Review") .name == "review"
+    assert parse_command("/Review").name == "review"
     assert parse_command("  /help  ").args == ""
-    assert parse_command("/ask") .args == ""
+    assert parse_command("/ask").args == ""
     assert parse_command(None) is None and parse_command("hello") is None
 
 
@@ -171,12 +181,18 @@ def test_webhook_endpoint_verifies_then_queues():
     client = TestClient(create_app(SECRET, enqueue=lambda t: queued.append(t) or 1))
 
     body = json.dumps(pr_payload()).encode()
-    bad = client.post("/webhooks/github", content=body, headers={"X-GitHub-Event": "pull_request", "X-Hub-Signature-256": sign(body, "wrong")})
+    bad = client.post(
+        "/webhooks/github", content=body, headers={"X-GitHub-Event": "pull_request", "X-Hub-Signature-256": sign(body, "wrong")}
+    )
     assert bad.status_code == 401 and queued == []
 
-    ok = client.post("/webhooks/github", content=body, headers={"X-GitHub-Event": "pull_request", "X-Hub-Signature-256": sign(body)})
+    ok = client.post(
+        "/webhooks/github", content=body, headers={"X-GitHub-Event": "pull_request", "X-Hub-Signature-256": sign(body)}
+    )
     assert ok.json() == {"ok": True, "queued": True, "job_id": 1}
     assert queued[0].head_sha == "h" * 40
 
     ping = b'{"zen": "hi"}'
-    assert client.post("/webhooks/github", content=ping, headers={"X-GitHub-Event": "ping", "X-Hub-Signature-256": sign(ping)}).json()["pong"]
+    assert client.post(
+        "/webhooks/github", content=ping, headers={"X-GitHub-Event": "ping", "X-Hub-Signature-256": sign(ping)}
+    ).json()["pong"]

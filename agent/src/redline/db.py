@@ -120,7 +120,8 @@ def claim(conn) -> Job | None:
                FOR UPDATE SKIP LOCKED
                LIMIT 1
            )
-           RETURNING id, installation_id, repo, pr_number, head_sha, base_sha, attempts, kind, payload, status, error, created_at"""
+           RETURNING id, installation_id, repo, pr_number, head_sha, base_sha, attempts,
+                     kind, payload, status, error, created_at"""
     ).fetchone()
     return Job(**row) if row else None
 
@@ -155,16 +156,26 @@ def recover_stuck(conn, older_than_minutes: int = 15) -> int:
     return len(rows)
 
 
-def save_review(conn, job: Job, result, github_review_id: int | None, *, head_sha: str | None = None, tool: str = "review") -> int:
+def save_review(
+    conn, job: Job, result, github_review_id: int | None, *, head_sha: str | None = None, tool: str = "review"
+) -> int:
     row = conn.execute(
         """INSERT INTO reviews (job_id, repo, pr_number, head_sha, model, comments, dropped,
                                 calls, cost_usd, latency_s, github_review_id, tool)
            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
         (
-            job.id, job.repo, job.pr_number, head_sha or job.head_sha, result.model,
+            job.id,
+            job.repo,
+            job.pr_number,
+            head_sha or job.head_sha,
+            result.model,
             json.dumps([c.model_dump() for c in result.comments]),
             json.dumps([d.model_dump() for d in result.dropped]),
-            result.calls, result.cost_usd, result.latency_s, github_review_id, tool,
+            result.calls,
+            result.cost_usd,
+            result.latency_s,
+            github_review_id,
+            tool,
         ),
     ).fetchone()
     return row["id"]

@@ -39,7 +39,7 @@ CASES = {
         "game.rs",
         "use crate::helpers::normalize_score;\n\npub fn rank_players(players: &[Option<i32>]) -> Vec<f64> {\n    let mut scores = Vec::new();\n    for p in players {\n        scores.push(normalize_score(*p));\n    }\n    scores\n}\n",
         "main.rs",
-        "fn main() {\n    let r = game::rank_players(&[]);\n    println!(\"{:?}\", r);\n}\n",
+        'fn main() {\n    let r = game::rank_players(&[]);\n    println!("{:?}", r);\n}\n',
     ),
     "java": (
         "Helpers.java",
@@ -51,8 +51,20 @@ CASES = {
     ),
 }
 
-CALLEE = {"python": "normalize_score", "typescript": "normalizeScore", "go": "NormalizeScore", "rust": "normalize_score", "java": "normalizeScore"}
-CHANGED = {"python": "rank_players", "typescript": "rankPlayers", "go": "RankPlayers", "rust": "rank_players", "java": "rankPlayers"}
+CALLEE = {
+    "python": "normalize_score",
+    "typescript": "normalizeScore",
+    "go": "NormalizeScore",
+    "rust": "normalize_score",
+    "java": "normalizeScore",
+}
+CHANGED = {
+    "python": "rank_players",
+    "typescript": "rankPlayers",
+    "go": "RankPlayers",
+    "rust": "rank_players",
+    "java": "rankPlayers",
+}
 
 
 @pytest.mark.parametrize("lang", list(CASES))
@@ -102,8 +114,12 @@ def test_definitions_skip_tests_and_build_output(make_repo):
     helper = "def normalize_score(raw):\n    return raw / 100\n"
     caller = "from helpers import normalize_score\n\n\ndef rank(ps):\n    out = []\n    for p in ps:\n        out.append(normalize_score(p))\n    return out\n"
     repo, base, head = make_repo(
-        {"src/helpers.py": helper, "tests/test_helpers.py": "def normalize_score(raw):\n    return 0\n",
-         "build/helpers.py": helper, "src/game.py": caller},
+        {
+            "src/helpers.py": helper,
+            "tests/test_helpers.py": "def normalize_score(raw):\n    return 0\n",
+            "build/helpers.py": helper,
+            "src/game.py": caller,
+        },
         {"src/game.py": caller.replace("normalize_score(p)", "normalize_score(p) * 2")},
     )
     context = gather_context(repo, head, load_diff(repo, base, head))

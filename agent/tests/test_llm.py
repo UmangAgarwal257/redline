@@ -29,9 +29,7 @@ def test_permanent_errors_fail_immediately(no_sleep, monkeypatch):
     def no_credit(*args, **kwargs):
         import litellm
 
-        raise litellm.RateLimitError(
-            message="You have no credits remaining.", llm_provider="openai", model="gpt-4o-mini"
-        )
+        raise litellm.RateLimitError(message="You have no credits remaining.", llm_provider="openai", model="gpt-4o-mini")
 
     monkeypatch.setattr(llm.client.chat.completions, "create_with_completion", no_credit)
     with pytest.raises(LLMError, match="no credits remaining"):
@@ -86,8 +84,9 @@ def test_spent_daily_quota_fails_immediately(no_sleep, monkeypatch):
     def daily(*args, **kwargs):
         raise litellm.RateLimitError(
             message="You exceeded your current quota. * Quota exceeded for metric: free_tier_requests, "
-                    "description: Generate content requests per day limit exceeded on Free Tier.",
-            llm_provider="gemini", model="x",
+            "description: Generate content requests per day limit exceeded on Free Tier.",
+            llm_provider="gemini",
+            model="x",
         )
 
     monkeypatch.setattr(llm.client.chat.completions, "create_with_completion", daily)

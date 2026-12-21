@@ -4,9 +4,7 @@ from redline.config import parse_config
 from redline.core.diff import load_diff, restrict_to_new_changes
 from redline.core.llm import LLM
 from redline.tools import PRContext, describe, improve
-
 from tests.test_diff import BASE, HEAD
-
 
 # ------------------------------------------------------------------ config
 
@@ -68,8 +66,12 @@ def test_restrict_to_new_changes(make_repo):
 
 
 def test_describe_section_replaces_itself_and_keeps_author_text():
-    d = describe.PRDescription(summary="Adds checkout.", changes=[describe.FileChange(path="a.py", summary="new")],
-                               risk="medium", risk_notes="Check discounts.")
+    d = describe.PRDescription(
+        summary="Adds checkout.",
+        changes=[describe.FileChange(path="a.py", summary="new")],
+        risk="medium",
+        risk_notes="Check discounts.",
+    )
     section = describe.render(d)
     body = describe.merge_into_body("My notes.", section)
     assert body.startswith("My notes.\n\n<!-- redline:describe:start -->")
@@ -87,19 +89,28 @@ def _pr(make_repo):
 
 
 def _suggestion(**kw):
-    data = dict(path="stats.py", line=3, category="readability", title="Iterate directly",
-                body="Simpler.", suggested_fix="    for item in items:", confidence=0.8)
+    data = dict(
+        path="stats.py",
+        line=3,
+        category="readability",
+        title="Iterate directly",
+        body="Simpler.",
+        suggested_fix="    for item in items:",
+        confidence=0.8,
+    )
     data.update(kw)
     return data
 
 
 def test_improve_keeps_only_valid_committable_suggestions(make_repo):
     pr = _pr(make_repo)
-    canned = {"suggestions": [
-        _suggestion(),
-        _suggestion(line=30, title="outside diff"),
-        _suggestion(title="no-op", suggested_fix="    for i in range(len(items) + 1):"),
-    ]}
+    canned = {
+        "suggestions": [
+            _suggestion(),
+            _suggestion(line=30, title="outside diff"),
+            _suggestion(title="no-op", suggested_fix="    for i in range(len(items) + 1):"),
+        ]
+    }
     llm = LLM("openai/gpt-4o-mini", cache=False, extra={"mock_response": json.dumps(canned)})
     kept = improve.run(llm, pr)
     assert [s.title for s in kept] == ["Iterate directly"]
@@ -109,19 +120,27 @@ def test_improve_keeps_only_valid_committable_suggestions(make_repo):
 
 def test_docs_suggestions_must_keep_the_original_code(make_repo):
     pr = _pr(make_repo)
-    canned = {"suggestions": [
-        _suggestion(line=1, category="documentation", title="good",
-                    suggested_fix='def total(items):\n    """Sum of items."""'),
-        _suggestion(line=1, category="documentation", title="rewrites the signature",
-                    suggested_fix='def total(xs):\n    """Sum."""'),
-    ]}
+    canned = {
+        "suggestions": [
+            _suggestion(
+                line=1, category="documentation", title="good", suggested_fix='def total(items):\n    """Sum of items."""'
+            ),
+            _suggestion(
+                line=1, category="documentation", title="rewrites the signature", suggested_fix='def total(xs):\n    """Sum."""'
+            ),
+        ]
+    }
     llm = LLM("openai/gpt-4o-mini", cache=False, extra={"mock_response": json.dumps(canned)})
     assert [s.title for s in improve.run(llm, pr, docs=True)] == ["good"]
 
 
 def test_improve_skips_lines_the_bug_review_owns(make_repo):
     pr = _pr(make_repo)
-    canned = {"suggestions": [_suggestion(title="duplicate of a bug comment"), _suggestion(line=4, title="fresh",
-                              suggested_fix="        result += items[i]  # accumulate")]}
+    canned = {
+        "suggestions": [
+            _suggestion(title="duplicate of a bug comment"),
+            _suggestion(line=4, title="fresh", suggested_fix="        result += items[i]  # accumulate"),
+        ]
+    }
     llm = LLM("openai/gpt-4o-mini", cache=False, extra={"mock_response": json.dumps(canned)})
     assert [s.title for s in improve.run(llm, pr, taken={("stats.py", 3)})] == ["fresh"]

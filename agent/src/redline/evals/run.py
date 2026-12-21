@@ -67,8 +67,18 @@ class CaseResult:
     detail: list[dict] = field(default_factory=list)
 
 
-def score_case(case: Case, variant: str, model: str, judges: list[LLM], labels, repo: Path, base: str, head: str, rpm,
-               cached_only: bool = False):
+def score_case(
+    case: Case,
+    variant: str,
+    model: str,
+    judges: list[LLM],
+    labels,
+    repo: Path,
+    base: str,
+    head: str,
+    rpm,
+    cached_only: bool = False,
+):
     config = ReviewConfig(model=model, **VARIANTS[variant])
     llm = LLM(model, rpm=rpm, cache_only=cached_only)
     out = CaseResult(case.id, case.kind, case.operator, variant, case.lang, case.split)
@@ -91,8 +101,15 @@ def score_case(case: Case, variant: str, model: str, judges: list[LLM], labels, 
             entry.update(match=j.match, votes=j.votes, reasons=j.reasons, key=j.key, missing=j.missing)
             out.true_comments += j.match
             if j.disputed:
-                out.disputed.append({"key": j.key, "case": case.id, "description": case.description or case.title,
-                                     "bug_lines": case.target_lines, **entry})
+                out.disputed.append(
+                    {
+                        "key": j.key,
+                        "case": case.id,
+                        "description": case.description or case.title,
+                        "bug_lines": case.target_lines,
+                        **entry,
+                    }
+                )
         else:
             entry["match"] = False
         out.detail.append(entry)
@@ -190,8 +207,11 @@ def run(
     manual = model.startswith("manual/")
     with Progress(console=console) as progress, ThreadPoolExecutor(workers) as pool:
         task = progress.add_task(f"Reviewing with {model}", total=len(cases) * len(chosen))
-        futures = [pool.submit(score_case, c, v, model, judge_llms, labels, *prepared[c.id], rpm, cached_only)
-                   for v in chosen for c in cases]
+        futures = [
+            pool.submit(score_case, c, v, model, judge_llms, labels, *prepared[c.id], rpm, cached_only)
+            for v in chosen
+            for c in cases
+        ]
         for future in as_completed(futures):
             r = future.result()
             results.append(r)
@@ -212,20 +232,34 @@ def run(
     disputed = [d for r in results for d in r.disputed]
     pending = sum(r.pending for r in results)
     if pending:
-        console.print(f"\n[yellow]{pending} case(s) are pending (not cached, or waiting for manual answers). Run again to fill them in.[/yellow]")
+        console.print(
+            f"\n[yellow]{pending} case(s) are pending (not cached, or waiting for manual answers). "
+            "Run again to fill them in.[/yellow]"
+        )
     if disputed:
         console.print(f"\n[yellow]{len(disputed)} disputed judgement(s) need a tie-break (counted as misses for now).[/yellow]")
 
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     out = RESULTS_DIR / f"{stamp}-{lang.replace(',', '+')}-{split}-{model.replace('/', '_')}.json"
-    out.write_text(json.dumps({
-        "lang": lang, "split": split, "kinds": kinds, "model": model, "tag": tag,
-        "judges": [j.model for j in judge_llms], "variants": chosen, "summary": summary,
-        "elapsed_s": round(time.time() - started, 1),
-        "results": [asdict(r) for r in sorted(results, key=lambda r: (r.variant, r.case_id))],
-        "disputed": disputed,
-    }, indent=2))
+    out.write_text(
+        json.dumps(
+            {
+                "lang": lang,
+                "split": split,
+                "kinds": kinds,
+                "model": model,
+                "tag": tag,
+                "judges": [j.model for j in judge_llms],
+                "variants": chosen,
+                "summary": summary,
+                "elapsed_s": round(time.time() - started, 1),
+                "results": [asdict(r) for r in sorted(results, key=lambda r: (r.variant, r.case_id))],
+                "disputed": disputed,
+            },
+            indent=2,
+        )
+    )
     console.print(f"[dim]Saved {out}[/dim]")
 
 
@@ -235,15 +269,26 @@ def print_tables(model: str, summary: dict) -> None:
 
     for variant, by_lang in summary.items():
         table = Table(title=f"Redline eval · {model} · {variant}")
-        for col in ("Language", "Planted bugs caught", "Real bugs caught", "Precision", "Clean PRs flagged",
-                    "Comments", "$/case", "p50 latency"):
+        for col in (
+            "Language",
+            "Planted bugs caught",
+            "Real bugs caught",
+            "Precision",
+            "Clean PRs flagged",
+            "Comments",
+            "$/case",
+            "p50 latency",
+        ):
             table.add_column(col, justify="left" if col == "Language" else "right")
         for lang, s in sorted(by_lang.items(), key=lambda kv: (kv[0] == "all", kv[0])):
             table.add_row(
                 "[bold]all[/bold]" if lang == "all" else lang,
-                f"{pct(s['recall_seeded'])} ({s['n_seeded']})", f"{pct(s['recall_real'])} ({s['n_real']})",
-                pct(s["precision"]), f"{pct(s['clean_flagged'])} ({s['n_clean']})",
-                str(s["comments"]), f"${s['cost_per_case']:.4f}",
+                f"{pct(s['recall_seeded'])} ({s['n_seeded']})",
+                f"{pct(s['recall_real'])} ({s['n_real']})",
+                pct(s["precision"]),
+                f"{pct(s['clean_flagged'])} ({s['n_clean']})",
+                str(s["comments"]),
+                f"${s['cost_per_case']:.4f}",
                 "–" if s["p50_latency_s"] is None else f"{s['p50_latency_s']:.1f}s",
             )
         console.print(table)

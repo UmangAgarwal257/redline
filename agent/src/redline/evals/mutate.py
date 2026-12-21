@@ -24,23 +24,31 @@ ARITHMETIC_PARENTS = {"binary_operator", "binary_expression"}
 INT_LITERALS = {"integer", "number", "int_literal", "integer_literal", "decimal_integer_literal"}
 INDEX_NODES = {"subscript", "subscript_expression", "index_expression", "array_access"}
 IF_NODES = {"if_statement", "if_expression"}
-EXIT_NODES = {"return_statement", "return_expression", "raise_statement", "throw_statement", "continue_statement",
-              "break_statement", "continue_expression", "break_expression"}
+EXIT_NODES = {
+    "return_statement",
+    "return_expression",
+    "raise_statement",
+    "throw_statement",
+    "continue_statement",
+    "break_statement",
+    "continue_expression",
+    "break_expression",
+}
 ARGUMENT_LISTS = {"argument_list", "arguments"}
 CALL_NODES = {"call", "call_expression", "method_invocation"}
 
 OPERATORS = (
-    "boundary",       # off-by-one in a comparison: < vs <=
-    "equality",       # == vs !=
-    "logic",          # and vs or
-    "boolean",        # true vs false
-    "arithmetic",     # n - 1 vs n + 1
-    "negation",       # drop a `not` / `!`
-    "guard",          # delete an early-return / raise guard clause
-    "await",          # drop an await
-    "index",          # xs[0] vs xs[1]
-    "swap_args",      # f(a, b) vs f(b, a)
-    "java_equals",    # a.equals(b) vs a == b
+    "boundary",  # off-by-one in a comparison: < vs <=
+    "equality",  # == vs !=
+    "logic",  # and vs or
+    "boolean",  # true vs false
+    "arithmetic",  # n - 1 vs n + 1
+    "negation",  # drop a `not` / `!`
+    "guard",  # delete an early-return / raise guard clause
+    "await",  # drop an await
+    "index",  # xs[0] vs xs[1]
+    "swap_args",  # f(a, b) vs f(b, a)
+    "java_equals",  # a.equals(b) vs a == b
 )
 
 
@@ -87,17 +95,30 @@ def _mutations_for(node: Node, src: bytes) -> list[Mutation]:
         right = parent.child_by_field_name("right")
         if right is not None and right.type in INT_LITERALS:
             new = "-" if node.type == "+" else "+"
-            out.append(_replace("arithmetic", node, new, f"changed `{node.type} {right.text.decode()}` to `{new} {right.text.decode()}`"))
+            out.append(
+                _replace("arithmetic", node, new, f"changed `{node.type} {right.text.decode()}` to `{new} {right.text.decode()}`")
+            )
     if node.type == "not_operator" or (node.type == "unary_expression" and node.children and node.children[0].type == "!"):
         operand = node.child_by_field_name("argument") or node.child_by_field_name("operand") or node.named_children[-1]
-        out.append(Mutation("negation", node.start_byte, node.end_byte, operand.text, _line(node),
-                            f"removed the negation from `{node.text.decode()}`"))
+        out.append(
+            Mutation(
+                "negation",
+                node.start_byte,
+                node.end_byte,
+                operand.text,
+                _line(node),
+                f"removed the negation from `{node.text.decode()}`",
+            )
+        )
     if node.type in IF_NODES and _is_guard(node):
         out.extend(_remove_guard(node, src))
     if node.type in {"await", "await_expression"} and node.named_children:
         inner = node.named_children[0]
-        out.append(Mutation("await", node.start_byte, node.end_byte, inner.text, _line(node),
-                            f"dropped the await on `{inner.text.decode()}`"))
+        out.append(
+            Mutation(
+                "await", node.start_byte, node.end_byte, inner.text, _line(node), f"dropped the await on `{inner.text.decode()}`"
+            )
+        )
     if node.type in INT_LITERALS and ptype in INDEX_NODES and node.text.decode() in {"0", "1", "-1"}:
         new = {"0": "1", "1": "0", "-1": "-2"}[node.text.decode()]
         out.append(_replace("index", node, new, f"changed index `{node.text.decode()}` to `{new}`"))
@@ -105,16 +126,38 @@ def _mutations_for(node: Node, src: bytes) -> list[Mutation]:
         args = [c for c in node.named_children if c.type != "comment"]
         if len(args) == 2 and all(a.type == "identifier" for a in args) and args[0].text != args[1].text:
             a, b = args
-            swapped = src[node.start_byte : a.start_byte] + b.text + src[a.end_byte : b.start_byte] + a.text + src[b.end_byte : node.end_byte]
-            out.append(Mutation("swap_args", node.start_byte, node.end_byte, swapped, _line(node),
-                                f"swapped arguments `{a.text.decode()}` and `{b.text.decode()}`"))
+            swapped = (
+                src[node.start_byte : a.start_byte]
+                + b.text
+                + src[a.end_byte : b.start_byte]
+                + a.text
+                + src[b.end_byte : node.end_byte]
+            )
+            out.append(
+                Mutation(
+                    "swap_args",
+                    node.start_byte,
+                    node.end_byte,
+                    swapped,
+                    _line(node),
+                    f"swapped arguments `{a.text.decode()}` and `{b.text.decode()}`",
+                )
+            )
     if node.type == "method_invocation" and (name := node.child_by_field_name("name")) is not None and name.text == b"equals":
         obj = node.child_by_field_name("object")
         args = node.child_by_field_name("arguments")
         if obj is not None and args is not None and len(args.named_children) == 1:
             new = obj.text + b" == " + args.named_children[0].text
-            out.append(Mutation("java_equals", node.start_byte, node.end_byte, new, _line(node),
-                                f"replaced `{node.text.decode()}` with `{new.decode()}`"))
+            out.append(
+                Mutation(
+                    "java_equals",
+                    node.start_byte,
+                    node.end_byte,
+                    new,
+                    _line(node),
+                    f"replaced `{node.text.decode()}` with `{new.decode()}`",
+                )
+            )
     return out
 
 

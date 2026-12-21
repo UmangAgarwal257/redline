@@ -58,8 +58,25 @@ REPOS: dict[str, list[tuple[str, str]]] = {
 }
 
 SKIP_DIRS = {
-    "test", "tests", "testing", "__tests__", "__mocks__", "testdata", "e2e", "docs", "doc", "examples", "example",
-    "benchmarks", "benches", "bench", "scripts", "fixtures", "vendor", "dist", "build",
+    "test",
+    "tests",
+    "testing",
+    "__tests__",
+    "__mocks__",
+    "testdata",
+    "e2e",
+    "docs",
+    "doc",
+    "examples",
+    "example",
+    "benchmarks",
+    "benches",
+    "bench",
+    "scripts",
+    "fixtures",
+    "vendor",
+    "dist",
+    "build",
 }
 MIN_LINES, MAX_LINES = 6, 60
 
@@ -104,7 +121,10 @@ class Case(BaseModel):
 
 def git(repo: Path, *args: str, input: bytes | None = None, env: dict | None = None) -> str:
     result = subprocess.run(
-        ["git", "-C", str(repo), *args], input=input, capture_output=True, check=True,
+        ["git", "-C", str(repo), *args],
+        input=input,
+        capture_output=True,
+        check=True,
         env={**os.environ, **(env or {})},
     )
     return result.stdout.decode().strip()
@@ -146,8 +166,20 @@ def _skip_path(path: str) -> bool:
         is_ignored(path)
         or any(p.lower() in SKIP_DIRS for p in parts[:-1])
         or name.startswith("test_")
-        or name.endswith(("_test.py", "_test.go", ".test.ts", ".test.js", ".spec.ts", ".spec.js", "Test.java",
-                          "Tests.java", ".d.ts", ".min.js"))
+        or name.endswith(
+            (
+                "_test.py",
+                "_test.go",
+                ".test.ts",
+                ".test.js",
+                ".spec.ts",
+                ".spec.js",
+                "Test.java",
+                "Tests.java",
+                ".d.ts",
+                ".min.js",
+            )
+        )
         or name in {"setup.py", "conftest.py", "noxfile.py"}
     )
 
@@ -236,8 +268,20 @@ def build_cases(lang: str, seeded: int, clean: int, seed: int) -> list[Case]:
         if (name, path, func) in used:
             continue
         used.add((name, path, func))
-        cases.append(Case(id=f"{lang}-{len(cases):03d}-clean", kind="clean", lang=lang, repo=name, url=url,
-                          commit=commit, path=path, function=func, start_line=start, end_line=end))
+        cases.append(
+            Case(
+                id=f"{lang}-{len(cases):03d}-clean",
+                kind="clean",
+                lang=lang,
+                repo=name,
+                url=url,
+                commit=commit,
+                path=path,
+                function=func,
+                start_line=start,
+                end_line=end,
+            )
+        )
     return cases
 
 
@@ -246,9 +290,20 @@ def _seeded_case(lang: str, index: int, entry: tuple, m: Mutation) -> Case:
     original = source.decode(errors="replace").splitlines()
     mutated = m.apply(source).decode(errors="replace").splitlines()
     return Case(
-        id=f"{lang}-{index:03d}-{m.operator}", kind="seeded", lang=lang, repo=name, url=url, commit=commit,
-        path=path, function=func, start_line=start, end_line=end, operator=m.operator, description=m.description,
-        bug_line=m.line, original_line=original[m.line - 1].strip(),
+        id=f"{lang}-{index:03d}-{m.operator}",
+        kind="seeded",
+        lang=lang,
+        repo=name,
+        url=url,
+        commit=commit,
+        path=path,
+        function=func,
+        start_line=start,
+        end_line=end,
+        operator=m.operator,
+        description=m.description,
+        bug_line=m.line,
+        original_line=original[m.line - 1].strip(),
         mutated_line=mutated[m.line - 1].strip() if m.line - 1 < len(mutated) else "",
     )
 
@@ -294,9 +349,12 @@ def _materialize_real(case: Case) -> tuple[Path, str, str]:
 def _commit_env(repo: Path, key: str) -> dict:
     return {
         "GIT_INDEX_FILE": str(repo / ".git" / f"redline-index-{os.getpid()}-{abs(hash(key))}"),
-        "GIT_AUTHOR_NAME": "redline-eval", "GIT_AUTHOR_EMAIL": "eval@redline.invalid",
-        "GIT_COMMITTER_NAME": "redline-eval", "GIT_COMMITTER_EMAIL": "eval@redline.invalid",
-        "GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z",
+        "GIT_AUTHOR_NAME": "redline-eval",
+        "GIT_AUTHOR_EMAIL": "eval@redline.invalid",
+        "GIT_COMMITTER_NAME": "redline-eval",
+        "GIT_COMMITTER_EMAIL": "eval@redline.invalid",
+        "GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z",
+        "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z",
     }
 
 
@@ -313,9 +371,12 @@ def _commit_file(repo: Path, parent: str, path: str, content: bytes, message: st
     index = repo / ".git" / f"redline-index-{os.getpid()}-{abs(hash((parent, path, blob)))}"
     env = {
         "GIT_INDEX_FILE": str(index),
-        "GIT_AUTHOR_NAME": "redline-eval", "GIT_AUTHOR_EMAIL": "eval@redline.invalid",
-        "GIT_COMMITTER_NAME": "redline-eval", "GIT_COMMITTER_EMAIL": "eval@redline.invalid",
-        "GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z",
+        "GIT_AUTHOR_NAME": "redline-eval",
+        "GIT_AUTHOR_EMAIL": "eval@redline.invalid",
+        "GIT_COMMITTER_NAME": "redline-eval",
+        "GIT_COMMITTER_EMAIL": "eval@redline.invalid",
+        "GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z",
+        "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z",
     }
     try:
         git(repo, "read-tree", parent, env=env)

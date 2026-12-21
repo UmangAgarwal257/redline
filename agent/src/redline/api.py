@@ -25,8 +25,15 @@ def create_app(webhook_secret: str | None = None, enqueue: Callable[[Task], int 
 
         def enqueue(t: Task) -> int | None:
             return db.enqueue(
-                conn, t.installation_id, t.repo, t.pr_number, t.head_sha, t.base_sha,
-                kind=t.kind, payload=t.payload, dedupe_key=t.dedupe_key,
+                conn,
+                t.installation_id,
+                t.repo,
+                t.pr_number,
+                t.head_sha,
+                t.base_sha,
+                kind=t.kind,
+                payload=t.payload,
+                dedupe_key=t.dedupe_key,
             )
 
     app = FastAPI(title="Redline")

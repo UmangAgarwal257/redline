@@ -42,9 +42,7 @@ class CritiqueOutput(BaseModel):
     verdicts: list[Verdict] = Field(default_factory=list)
 
 
-def verify(
-    llm: LLM, comments: list[ReviewComment], diff_prompt: str
-) -> tuple[list[ReviewComment], list[DroppedComment]]:
+def verify(llm: LLM, comments: list[ReviewComment], diff_prompt: str) -> tuple[list[ReviewComment], list[DroppedComment]]:
     """Ask the model to keep or drop each comment. Comments it forgets to judge are kept."""
     if not comments:
         return [], []

@@ -23,12 +23,8 @@ class ReviewComment(BaseModel):
     severity: Severity
     category: Category
     title: str = Field(description="One short sentence naming the problem.")
-    body: str = Field(
-        description="What goes wrong and when: a concrete input or situation that triggers it. 1-3 sentences."
-    )
-    confidence: float = Field(
-        ge=0, le=1, description="Probability this is a real problem a maintainer would want fixed."
-    )
+    body: str = Field(description="What goes wrong and when: a concrete input or situation that triggers it. 1-3 sentences.")
+    confidence: float = Field(ge=0, le=1, description="Probability this is a real problem a maintainer would want fixed.")
     suggested_fix: str | None = Field(
         default=None,
         description=(

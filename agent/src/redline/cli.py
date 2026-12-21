@@ -92,10 +92,7 @@ def print_result(result: ReviewResult, show_dropped: bool) -> None:
         for d in result.dropped:
             console.print(f"[dim]- {d.comment.path}:{d.comment.line} {d.comment.title} ({d.reason})[/dim]")
     cached = f", {result.cached_calls} cached" if result.cached_calls else ""
-    console.print(
-        f"[dim]{result.model} · {result.calls} calls{cached} · "
-        f"${result.cost_usd:.4f} · {result.latency_s:.1f}s[/dim]"
-    )
+    console.print(f"[dim]{result.model} · {result.calls} calls{cached} · ${result.cost_usd:.4f} · {result.latency_s:.1f}s[/dim]")
 
 
 def _lexer(path: str) -> str:

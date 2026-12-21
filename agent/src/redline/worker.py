@@ -87,10 +87,20 @@ class Checkout:
         return self._exists(sha)
 
     def _exists(self, sha: str) -> bool:
-        return subprocess.run(["git", "-C", str(self.workdir), "cat-file", "-e", f"{sha}^{{commit}}"], capture_output=True).returncode == 0
+        return (
+            subprocess.run(
+                ["git", "-C", str(self.workdir), "cat-file", "-e", f"{sha}^{{commit}}"], capture_output=True
+            ).returncode
+            == 0
+        )
 
     def is_ancestor(self, older: str, newer: str) -> bool:
-        return subprocess.run(["git", "-C", str(self.workdir), "merge-base", "--is-ancestor", older, newer], capture_output=True).returncode == 0
+        return (
+            subprocess.run(
+                ["git", "-C", str(self.workdir), "merge-base", "--is-ancestor", older, newer], capture_output=True
+            ).returncode
+            == 0
+        )
 
     def read(self, ref: str, path: str) -> str | None:
         result = subprocess.run(["git", "-C", str(self.workdir), "show", f"{ref}:{path}"], capture_output=True, text=True)
@@ -227,7 +237,9 @@ class _Run:
         return self._context
 
     def pr_context(self, files=None) -> PRContext:
-        return PRContext(self.pr.get("title", ""), self.pr.get("body") or "", files or self.files, self.context, self.cfg.extra_instructions)
+        return PRContext(
+            self.pr.get("title", ""), self.pr.get("body") or "", files or self.files, self.context, self.cfg.extra_instructions
+        )
 
     # -------------------------------------------------------------- automatic
 
@@ -263,9 +275,13 @@ class _Run:
             if not files:
                 return "review: no new changes since last review"
         config = ReviewConfig(
-            model=self.base_config.model, api_key=self.base_config.api_key, llm_kwargs=self.base_config.llm_kwargs,
-            use_context=self.base_config.use_context, use_critique=self.base_config.use_critique,
-            min_confidence=self.cfg.review.min_confidence, max_comments=self.cfg.review.max_comments,
+            model=self.base_config.model,
+            api_key=self.base_config.api_key,
+            llm_kwargs=self.base_config.llm_kwargs,
+            use_context=self.base_config.use_context,
+            use_critique=self.base_config.use_critique,
+            min_confidence=self.cfg.review.min_confidence,
+            max_comments=self.cfg.review.max_comments,
             extra_instructions=self.cfg.extra_instructions,
         )
         self.gh.set_status(self.job.repo, self.head, "pending", "Reviewing…")
@@ -291,7 +307,9 @@ class _Run:
             return None
         summary = review_summary(result)
         if since:
-            summary = summary.replace("**Redline** found", f"**Redline** reviewed the new commits since `{since[:7]}` and found", 1)
+            summary = summary.replace(
+                "**Redline** found", f"**Redline** reviewed the new commits since `{since[:7]}` and found", 1
+            )
         try:
             return self.gh.create_review(self.job.repo, self.job.pr_number, self.head, summary, review_comments(result))["id"]
         except GitHubError as exc:

@@ -178,7 +178,10 @@ class LLM:
         for m in messages:
             parts.append(f"## {m['role'].upper()}\n\n{m['content']}\n")
         schema = json.dumps(response_model.model_json_schema(), indent=1)
-        parts.append(f"## RESPONSE FORMAT\n\nReply with one JSON object matching this JSON Schema, and nothing else:\n\n```json\n{schema}\n```\n")
+        parts.append(
+            "## RESPONSE FORMAT\n\nReply with one JSON object matching this JSON Schema, and nothing else:\n\n"
+            f"```json\n{schema}\n```\n"
+        )
         request.write_text("\n".join(parts))
         raise PendingAnswer(f"{self.model}: waiting for {answer}")
 

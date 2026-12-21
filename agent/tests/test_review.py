@@ -5,7 +5,6 @@ from redline.core.engine import ReviewConfig, review_files
 from redline.core.llm import LLM
 from redline.core.models import ReviewComment
 from redline.core.review import batch_files, validate_locations
-
 from tests.test_diff import BASE, HEAD
 
 
@@ -42,9 +41,7 @@ def test_validate_locations(make_repo):
 
 
 def test_batching_splits_by_size(make_repo):
-    repo, base, head = make_repo(
-        {"a.py": "a = 1\n", "b.py": "b = 1\n"}, {"a.py": "a = 2\n", "b.py": "b = 2\n"}
-    )
+    repo, base, head = make_repo({"a.py": "a = 1\n", "b.py": "b = 1\n"}, {"a.py": "a = 2\n", "b.py": "b = 2\n"})
     files = load_diff(repo, base, head)
     assert len(batch_files(files)) == 1
     assert len(batch_files(files, max_chars=10)) == 2

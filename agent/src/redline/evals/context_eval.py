@@ -23,9 +23,9 @@ from rich.console import Console
 from rich.table import Table
 
 from redline.core.context import DEFAULT_BUDGET, SKIP_NAMES, Repo, _definition_at, gather_snippets
-from redline.core.lang import is_ignored, is_test_path
 from redline.core.diff import load_diff
 from redline.core.grammar import callee_name, grammar, walk
+from redline.core.lang import is_ignored, is_test_path
 from redline.core.review import build_user_prompt
 from redline.evals.dataset import EVALS_DIR, Case, materialize
 from redline.evals.run import select_cases
@@ -82,8 +82,7 @@ def check_case(case: Case) -> ContextCheck:
 
     # 1. The whole function containing the bug: visible in the diff, or added as context.
     enclosing = [
-        n for n in walk(root)
-        if n.type in g.functions and any(n.start_point[0] + 1 <= b <= n.end_point[0] + 1 for b in bug_lines)
+        n for n in walk(root) if n.type in g.functions and any(n.start_point[0] + 1 <= b <= n.end_point[0] + 1 for b in bug_lines)
     ]
     if enclosing:
         fn = min(enclosing, key=lambda n: n.end_point[0] - n.start_point[0])  # innermost
@@ -156,8 +155,15 @@ def main(
         by_lang["all"].append(c)
 
     table = Table(title=f"Context retrieval (budget {DEFAULT_BUDGET} chars)")
-    for col in ("Language", "Bug's function visible", "Called definitions found", "Median prompt", "Largest prompt",
-                "Cut by budget", "Errors"):
+    for col in (
+        "Language",
+        "Bug's function visible",
+        "Called definitions found",
+        "Median prompt",
+        "Largest prompt",
+        "Cut by budget",
+        "Errors",
+    ):
         table.add_column(col, justify="left" if col == "Language" else "right")
     pct = lambda x: "–" if x is None else f"{x:.0%}"  # noqa: E731
     for name in sorted(by_lang, key=lambda n: (n == "all", n)):
@@ -168,20 +174,25 @@ def main(
             f"{pct(s['definitions_found'])} ({s['n_definitions']})",
             f"{s['median_prompt_tokens']:.0f} tok" if s["median_prompt_tokens"] else "–",
             f"{s['max_prompt_tokens']:.0f} tok" if s["max_prompt_tokens"] else "–",
-            str(s["budget_dropped"]), str(s["errors"]),
+            str(s["budget_dropped"]),
+            str(s["errors"]),
         )
     console.print(table)
     if show_misses:
         for c in checks:
             missing = sorted(set(c.needed) - set(c.found))
             if c.error or missing or c.enclosing_visible is False:
-                console.print(f"  {c.case_id}: " + (c.error or "")
-                              + (f" missing defs {missing}" if missing else "")
-                              + (" · function not fully visible" if c.enclosing_visible is False else ""))
+                console.print(
+                    f"  {c.case_id}: "
+                    + (c.error or "")
+                    + (f" missing defs {missing}" if missing else "")
+                    + (" · function not fully visible" if c.enclosing_visible is False else "")
+                )
     out = EVALS_DIR / "results" / f"context-{lang.replace(',', '+')}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps({"summary": {k: summarize(v) for k, v in by_lang.items()},
-                               "checks": [asdict(c) for c in checks]}, indent=2))
+    out.write_text(
+        json.dumps({"summary": {k: summarize(v) for k, v in by_lang.items()}, "checks": [asdict(c) for c in checks]}, indent=2)
+    )
     console.print(f"[dim]Saved {out}[/dim]")
 
 

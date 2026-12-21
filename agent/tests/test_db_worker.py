@@ -16,7 +16,6 @@ import pytest
 from redline import db
 from redline.core.engine import ReviewConfig
 from redline.worker import Worker
-
 from tests.test_diff import BASE, HEAD
 from tests.test_review import comment
 
@@ -102,8 +101,16 @@ class FakeGitHub:
         path = request.url.path
         self.calls.append((request.method, path, body))
         if path == "/repos/octo/app/pulls/1" and request.method == "GET":
-            return httpx.Response(200, json={"state": self.state, "title": "Add stats", "body": self.body,
-                                             "head": {"sha": self.head_sha}, "base": {"sha": self.base_sha}})
+            return httpx.Response(
+                200,
+                json={
+                    "state": self.state,
+                    "title": "Add stats",
+                    "body": self.body,
+                    "head": {"sha": self.head_sha},
+                    "base": {"sha": self.base_sha},
+                },
+            )
         if path == "/repos/octo/app/pulls/1" and request.method == "PATCH":
             self.body = body["body"]
             return httpx.Response(200, json={})
@@ -137,6 +144,7 @@ CANNED = {
 
 def serve_as_github(repo, tmp_path):
     """Lay out `repo` the way the worker expects to fetch it: <base>/octo/app.git with refs/pull/1/head."""
+
     def git(*args):
         return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True).stdout.strip()
 
@@ -148,10 +156,17 @@ def serve_as_github(repo, tmp_path):
 
 
 def make_worker(conn, fake, clone_base, canned=None):
-    config = ReviewConfig(model="openai/gpt-4o-mini", use_critique=False,
-                          llm_kwargs={"mock_response": json.dumps(canned or CANNED)})
-    return Worker(conn, lambda _id: "", lambda job: config, api_base="https://api.github.test",
-                  clone_base=clone_base, transport=httpx.MockTransport(fake))
+    config = ReviewConfig(
+        model="openai/gpt-4o-mini", use_critique=False, llm_kwargs={"mock_response": json.dumps(canned or CANNED)}
+    )
+    return Worker(
+        conn,
+        lambda _id: "",
+        lambda job: config,
+        api_base="https://api.github.test",
+        clone_base=clone_base,
+        transport=httpx.MockTransport(fake),
+    )
 
 
 @pytest.fixture
@@ -217,8 +232,17 @@ def test_new_push_reviews_only_new_commits(conn, playground):
 
 def test_ask_command_replies_in_conversation(conn, playground):
     repo, clone_base, base_sha, head_sha, fake = playground
-    db.enqueue(conn, 99, "octo/app", 1, "", "", kind="command", dedupe_key="501",
-               payload={"command": "ask", "args": "why +1?", "comment_id": 501, "source": "issue_comment"})
+    db.enqueue(
+        conn,
+        99,
+        "octo/app",
+        1,
+        "",
+        "",
+        kind="command",
+        dedupe_key="501",
+        payload={"command": "ask", "args": "why +1?", "comment_id": 501, "source": "issue_comment"},
+    )
     make_worker(conn, fake, clone_base).run_once()
     [reply] = fake.posted("/issues/1/comments")
     assert reply["body"] == "> why +1?\n\nBecause `range(len(items) + 1)` goes one past the end."
@@ -228,8 +252,17 @@ def test_ask_command_replies_in_conversation(conn, playground):
 def test_ask_in_inline_thread_replies_in_that_thread(conn, playground):
     repo, clone_base, base_sha, head_sha, fake = playground
     thread = {"reply_to": 400, "path": "stats.py", "line": 3, "diff_hunk": "@@ ..."}
-    db.enqueue(conn, 99, "octo/app", 1, head_sha, "", kind="command", dedupe_key="502",
-               payload={"command": "ask", "args": "is this safe?", "comment_id": 502, "source": "review_comment", "thread": thread})
+    db.enqueue(
+        conn,
+        99,
+        "octo/app",
+        1,
+        head_sha,
+        "",
+        kind="command",
+        dedupe_key="502",
+        payload={"command": "ask", "args": "is this safe?", "comment_id": 502, "source": "review_comment", "thread": thread},
+    )
     make_worker(conn, fake, clone_base).run_once()
     assert len(fake.posted("/pulls/1/comments/400/replies")) == 1
     assert fake.posted("/issues/1/comments") == []
@@ -240,8 +273,17 @@ def test_help_and_changelog_commands(conn, playground):
     repo, clone_base, base_sha, head_sha, fake = playground
     worker = make_worker(conn, fake, clone_base)
     for i, name in enumerate(["help", "changelog"]):
-        db.enqueue(conn, 99, "octo/app", 1, "", "", kind="command", dedupe_key=str(600 + i),
-                   payload={"command": name, "args": "", "comment_id": 600 + i, "source": "issue_comment"})
+        db.enqueue(
+            conn,
+            99,
+            "octo/app",
+            1,
+            "",
+            "",
+            kind="command",
+            dedupe_key=str(600 + i),
+            payload={"command": name, "args": "", "comment_id": 600 + i, "source": "issue_comment"},
+        )
         worker.run_once()
     help_reply, changelog_reply = [b["body"] for b in fake.posted("/issues/1/comments")]
     assert "| `/ask` |" in help_reply
@@ -268,12 +310,34 @@ def test_worker_stays_quiet_when_nothing_found(conn, playground):
 
 def test_improve_command_skips_lines_with_bug_comments(conn, playground):
     repo, clone_base, base_sha, head_sha, fake = playground
-    fake.review_comments = [{"user": {"type": "Bot"}, "path": "stats.py", "line": 3,
-                             "body": "🟠 **Loop overruns**\n\n<sub>bug · confidence 95% · Redline</sub>"}]
-    suggestion = {"path": "stats.py", "line": 3, "category": "simplification", "title": "Use >=",
-                  "body": "x", "suggested_fix": "    for i in range(len(items)):", "confidence": 0.9}
-    db.enqueue(conn, 99, "octo/app", 1, "", "", kind="command", dedupe_key="700",
-               payload={"command": "improve", "args": "", "comment_id": 700, "source": "issue_comment"})
+    fake.review_comments = [
+        {
+            "user": {"type": "Bot"},
+            "path": "stats.py",
+            "line": 3,
+            "body": "🟠 **Loop overruns**\n\n<sub>bug · confidence 95% · Redline</sub>",
+        }
+    ]
+    suggestion = {
+        "path": "stats.py",
+        "line": 3,
+        "category": "simplification",
+        "title": "Use >=",
+        "body": "x",
+        "suggested_fix": "    for i in range(len(items)):",
+        "confidence": 0.9,
+    }
+    db.enqueue(
+        conn,
+        99,
+        "octo/app",
+        1,
+        "",
+        "",
+        kind="command",
+        dedupe_key="700",
+        payload={"command": "improve", "args": "", "comment_id": 700, "source": "issue_comment"},
+    )
     make_worker(conn, fake, clone_base, {**CANNED, "suggestions": [suggestion]}).run_once()
     assert fake.posted("/reviews") == []
     assert fake.posted("/issues/1/comments")[0]["body"] == "Redline has no improvements for this PR."

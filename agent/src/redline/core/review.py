@@ -85,14 +85,14 @@ def review_messages(model: str, files: list[FileDiff], context: str | None, extr
     return messages, output
 
 
-def review_batch(llm: LLM, files: list[FileDiff], context: str | None = None, extra_instructions: str = "") -> list[ReviewComment]:
+def review_batch(
+    llm: LLM, files: list[FileDiff], context: str | None = None, extra_instructions: str = ""
+) -> list[ReviewComment]:
     messages, output = review_messages(llm.model, files, context, extra_instructions)
     return llm.structured(messages, output).comments
 
 
-def validate_locations(
-    comments: list[ReviewComment], files: list[FileDiff]
-) -> tuple[list[ReviewComment], list[DroppedComment]]:
+def validate_locations(comments: list[ReviewComment], files: list[FileDiff]) -> tuple[list[ReviewComment], list[DroppedComment]]:
     """Keep comments GitHub will accept: right file, and every line of the range inside the diff."""
     by_path = {f.path: f for f in files}
     kept: list[ReviewComment] = []

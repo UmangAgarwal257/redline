@@ -36,5 +36,7 @@ def parse_command(body: str | None) -> Command | None:
 
 def help_text() -> str:
     rows = "\n".join(f"| `/{name}` | {text} |" for name, text in COMMANDS.items())
-    return f"**Redline commands**\n\n| Command | What it does |\n|---|---|\n{rows}\n\n" \
-           "Reply `/ask <question>` on one of Redline's inline comments to ask about that line."
+    return (
+        f"**Redline commands**\n\n| Command | What it does |\n|---|---|\n{rows}\n\n"
+        "Reply `/ask <question>` on one of Redline's inline comments to ask about that line."
+    )

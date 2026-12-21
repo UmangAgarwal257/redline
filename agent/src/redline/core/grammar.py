@@ -35,15 +35,31 @@ def grammar(lang: str) -> Grammar | None:
         case "python":
             return Grammar(Language(tree_sitter_python.language()), frozenset({"function_definition"}), frozenset({"call"}))
         case "javascript":
-            return Grammar(Language(tree_sitter_javascript.language()), _JS_FUNCTIONS, frozenset({"call_expression", "new_expression"}))
+            return Grammar(
+                Language(tree_sitter_javascript.language()), _JS_FUNCTIONS, frozenset({"call_expression", "new_expression"})
+            )
         case "typescript":
-            return Grammar(Language(tree_sitter_typescript.language_typescript()), _JS_FUNCTIONS, frozenset({"call_expression", "new_expression"}))
+            return Grammar(
+                Language(tree_sitter_typescript.language_typescript()),
+                _JS_FUNCTIONS,
+                frozenset({"call_expression", "new_expression"}),
+            )
         case "tsx":
-            return Grammar(Language(tree_sitter_typescript.language_tsx()), _JS_FUNCTIONS, frozenset({"call_expression", "new_expression"}))
+            return Grammar(
+                Language(tree_sitter_typescript.language_tsx()), _JS_FUNCTIONS, frozenset({"call_expression", "new_expression"})
+            )
         case "go":
-            return Grammar(Language(tree_sitter_go.language()), frozenset({"function_declaration", "method_declaration", "func_literal"}), frozenset({"call_expression"}))
+            return Grammar(
+                Language(tree_sitter_go.language()),
+                frozenset({"function_declaration", "method_declaration", "func_literal"}),
+                frozenset({"call_expression"}),
+            )
         case "rust":
-            return Grammar(Language(tree_sitter_rust.language()), frozenset({"function_item", "closure_expression"}), frozenset({"call_expression", "macro_invocation"}))
+            return Grammar(
+                Language(tree_sitter_rust.language()),
+                frozenset({"function_item", "closure_expression"}),
+                frozenset({"call_expression", "macro_invocation"}),
+            )
         case "java":
             return Grammar(
                 Language(tree_sitter_java.language()),

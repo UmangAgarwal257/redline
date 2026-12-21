@@ -70,8 +70,12 @@ def _comment(event: str, payload: dict) -> Task | None:
     if command is None:
         return None
 
-    info = {"command": command.name, "args": command.args, "comment_id": comment["id"],
-            "author": comment.get("user", {}).get("login", "")}
+    info = {
+        "command": command.name,
+        "args": command.args,
+        "comment_id": comment["id"],
+        "author": comment.get("user", {}).get("login", ""),
+    }
     if event == "issue_comment":
         issue = payload["issue"]
         if "pull_request" not in issue:  # a comment on a plain issue, not a PR

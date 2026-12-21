@@ -4,7 +4,6 @@ from redline.core.critique import apply_limits, verify
 from redline.core.diff import load_diff
 from redline.core.engine import ReviewConfig, review_files
 from redline.core.llm import LLM
-
 from tests.test_diff import BASE, HEAD
 from tests.test_review import comment
 
