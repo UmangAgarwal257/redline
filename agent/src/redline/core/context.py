@@ -19,10 +19,12 @@ from tree_sitter import Node
 
 from redline.core.diff import FileDiff
 from redline.core.grammar import callee_name, function_name, grammar, parse, walk
-from redline.core.lang import EXTENSIONS, detect_language
+from redline.core.lang import EXTENSIONS, detect_language, is_ignored, is_test_path
 
 DEFAULT_BUDGET = 24_000  # characters (~6k tokens)
 MAX_SNIPPET_LINES = 80
+NEAR_LINES = 2  # calls this close to a change are looked up too: bugs often sit next to the edited line
+WINDOW_MARGIN = 30  # lines of a long function shown above and below its changes
 MAX_DEFINITIONS_PER_NAME = 2
 MAX_CALLERS = 6
 
@@ -95,6 +97,11 @@ class Repo:
 
 
 def gather_context(repo_path: Path, head: str, files: list[FileDiff], budget: int = DEFAULT_BUDGET) -> str:
+    return "\n\n".join(s.render() for s in gather_snippets(repo_path, head, files, budget))
+
+
+def gather_snippets(repo_path: Path, head: str, files: list[FileDiff], budget: int = DEFAULT_BUDGET) -> list[Snippet]:
+    """The context snippets chosen for these files, in priority order, within the budget."""
     repo = Repo(repo_path, head)
     enclosing: list[Snippet] = []
     definitions: list[Snippet] = []
@@ -111,13 +118,16 @@ def gather_context(repo_path: Path, head: str, files: list[FileDiff], budget: in
             continue
         for node in walk(root):
             first, last = node.start_point[0] + 1, node.end_point[0] + 1
-            touched = any(first <= n <= last for n in fd.changed_lines)
+            # Calls count if they're on or next to a change; other nodes only if they contain one.
+            margin = NEAR_LINES if node.type in g.calls else 0
+            touched = any(first - margin <= n <= last + margin for n in fd.changed_lines)
             if not touched:
                 continue
             if node.type in g.functions and (name := function_name(node)) and _is_outermost_named(node, g):
-                enclosing.append(_snippet(repo, fd.path, first, last, f"function `{name}` containing changes"))
+                inside = sorted(n for n in fd.changed_lines if first <= n <= last)
+                enclosing.extend(_function_snippets(repo, fd.path, first, last, inside, name))
                 changed_functions.setdefault(name, fd.language)
-            elif node.type in g.calls and first in fd.changed_lines:
+            elif node.type in g.calls and any(abs(first - n) <= NEAR_LINES for n in fd.changed_lines):
                 if (name := callee_name(node, g)) and name not in SKIP_NAMES and len(name) > 2:
                     called.setdefault(name, fd.language)
 
@@ -125,7 +135,7 @@ def gather_context(repo_path: Path, head: str, files: list[FileDiff], budget: in
         if name in changed_functions:
             continue  # its body is already included
         found = 0
-        for path, line in repo.grep(name, lang):
+        for path, line in _rank_hits(repo.grep(name, lang), changed_paths):
             if found >= MAX_DEFINITIONS_PER_NAME:
                 break
             if (node := _definition_at(repo, path, line, name)) is not None:
@@ -142,6 +152,30 @@ def gather_context(repo_path: Path, head: str, files: list[FileDiff], budget: in
             callers.append(_snippet(repo, path, max(1, line - 3), line + 3, f"call site of `{name}`"))
 
     return _fit_budget(enclosing + definitions + callers, budget)
+
+
+def _rank_hits(hits: list[tuple[str, int]], changed_paths: set[str]) -> list[tuple[str, int]]:
+    """Real source first: skip generated and test files, and prefer files near the change."""
+    dirs = {str(Path(p).parent) for p in changed_paths}
+    tops = {Path(p).parts[0] for p in changed_paths if Path(p).parts}
+    usable = [(p, n) for p, n in hits if not is_ignored(p) and not is_test_path(p)]
+    return sorted(usable, key=lambda h: (str(Path(h[0]).parent) not in dirs, Path(h[0]).parts[0] not in tops, h[0], h[1]))
+
+
+def _function_snippets(repo: Repo, path: str, first: int, last: int, changed: list[int], name: str) -> list[Snippet]:
+    """The whole function if it fits; otherwise its signature plus a window around the changes."""
+    reason = f"function `{name}` containing changes"
+    if last - first + 1 <= MAX_SNIPPET_LINES or not changed:
+        return [_snippet(repo, path, first, last, reason)]
+    lo = max(first, changed[0] - WINDOW_MARGIN)
+    hi = min(last, max(changed[-1] + WINDOW_MARGIN, lo + MAX_SNIPPET_LINES - 1))
+    if hi - lo + 1 > MAX_SNIPPET_LINES * 2:  # changes spread far apart: keep it bounded
+        hi = lo + MAX_SNIPPET_LINES * 2 - 1
+    out = []
+    if lo > first:
+        out.append(_snippet(repo, path, first, min(first + 2, lo - 1), f"signature of `{name}` (lines {first}-{last})"))
+    out.append(_snippet(repo, path, lo, hi, f"{reason}, lines {lo}-{hi} of {first}-{last}", limit=hi - lo + 1))
+    return out
 
 
 def _is_outermost_named(node: Node, g) -> bool:
@@ -170,15 +204,15 @@ def _definition_at(repo: Repo, path: str, line: int, name: str) -> Node | None:
     return None
 
 
-def _snippet(repo: Repo, path: str, start: int, end: int, reason: str) -> Snippet:
-    if end - start + 1 > MAX_SNIPPET_LINES:
-        end = start + MAX_SNIPPET_LINES - 1
+def _snippet(repo: Repo, path: str, start: int, end: int, reason: str, limit: int = MAX_SNIPPET_LINES) -> Snippet:
+    if end - start + 1 > limit:
+        end = start + limit - 1
         reason += ", truncated"
     lines = repo.lines(path, start, end)
     return Snippet(path, start, start + len(lines) - 1, reason, lines)
 
 
-def _fit_budget(snippets: list[Snippet], budget: int) -> str:
+def _fit_budget(snippets: list[Snippet], budget: int) -> list[Snippet]:
     """Drop duplicates and snippets inside ones already chosen, then stop at the budget."""
     chosen: list[Snippet] = []
     used = 0
@@ -192,4 +226,4 @@ def _fit_budget(snippets: list[Snippet], budget: int) -> str:
             continue
         chosen.append(s)
         used += len(text)
-    return "\n\n".join(s.render() for s in chosen)
+    return chosen

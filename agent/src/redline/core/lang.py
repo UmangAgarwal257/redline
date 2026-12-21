@@ -42,3 +42,18 @@ def is_ignored(path: str) -> bool:
     if p.name in IGNORED_NAMES or p.name.endswith(IGNORED_SUFFIXES):
         return True
     return any(part in IGNORED_PARTS for part in p.parts)
+
+
+TEST_DIRS = {"test", "tests", "testing", "__tests__", "__mocks__", "testdata", "e2e", "spec", "fixtures"}
+TEST_SUFFIXES = ("_test.py", "_test.go", ".test.ts", ".test.js", ".test.tsx", ".spec.ts", ".spec.js",
+                 "Test.java", "Tests.java", "_spec.rb")
+
+
+def is_test_path(path: str) -> bool:
+    """True for test files and test directories, in any supported language."""
+    p = PurePosixPath(path)
+    return (
+        p.name.startswith("test_")
+        or p.name.endswith(TEST_SUFFIXES)
+        or any(part.lower() in TEST_DIRS for part in p.parts[:-1])
+    )

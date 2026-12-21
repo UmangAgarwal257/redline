@@ -85,3 +85,27 @@ def test_skips_unsupported_files_and_respects_budget(make_repo):
     files = load_diff(repo, base, head)
     assert gather_context(repo, head, files, budget=10) == ""
     assert "notes.md" not in gather_context(repo, head, files)
+
+
+def test_long_function_shows_signature_and_window_around_change(make_repo):
+    body = "".join(f"    total += {i}\n" for i in range(120))
+    source = f"def long_one(items):\n    total = 0\n{body}    return total\n"
+    edited = source.replace("    total += 110\n", "    total += 111\n")
+    repo, base, head = make_repo({"big.py": source}, {"big.py": edited})
+    files = load_diff(repo, base, head)
+    context = gather_context(repo, head, files)
+    assert "signature of `long_one`" in context and "1  def long_one(items):" in context
+    assert "total += 111" in context  # the change, near the end of a 123-line function, is shown
+
+
+def test_definitions_skip_tests_and_build_output(make_repo):
+    helper = "def normalize_score(raw):\n    return raw / 100\n"
+    caller = "from helpers import normalize_score\n\n\ndef rank(ps):\n    out = []\n    for p in ps:\n        out.append(normalize_score(p))\n    return out\n"
+    repo, base, head = make_repo(
+        {"src/helpers.py": helper, "tests/test_helpers.py": "def normalize_score(raw):\n    return 0\n",
+         "build/helpers.py": helper, "src/game.py": caller},
+        {"src/game.py": caller.replace("normalize_score(p)", "normalize_score(p) * 2")},
+    )
+    context = gather_context(repo, head, load_diff(repo, base, head))
+    assert "src/helpers.py" in context
+    assert "tests/test_helpers.py" not in context and "build/helpers.py" not in context
