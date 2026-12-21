@@ -67,6 +67,7 @@ class LLM:
         cache: bool = True,
         cache_dir: Path = DEFAULT_CACHE_DIR,
         mode: instructor.Mode = instructor.Mode.JSON,
+        num_retries: int = 4,
         extra: dict | None = None,
     ):
         self.model = model
@@ -75,7 +76,8 @@ class LLM:
         self.limiter = RateLimiter(rpm if rpm is not None else _env_int("REDLINE_RPM"))
         self.cache = diskcache.Cache(str(cache_dir)) if cache else None
         self.client = instructor.from_litellm(litellm.completion, mode=mode)
-        self.extra = extra or {}
+        # LiteLLM retries rate limits (429) and overloaded providers (503) with backoff.
+        self.extra = {"num_retries": num_retries, **(extra or {})}
 
     def structured(
         self,

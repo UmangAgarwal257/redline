@@ -28,7 +28,7 @@ def review_cmd(
     repo: Path = typer.Option(Path("."), help="Path to the git repository."),
     base: str = typer.Option("main", help="Branch or commit the PR merges into."),
     head: str = typer.Option("HEAD", help="Branch or commit with the changes."),
-    model: str = typer.Option(None, help="LiteLLM model id, e.g. gemini/gemini-2.5-flash. Defaults to $REDLINE_MODEL."),
+    model: str = typer.Option(None, help="LiteLLM model id, e.g. gemini/gemini-3.5-flash-lite. Defaults to $REDLINE_MODEL."),
     context: bool = typer.Option(True, help="Pull in related code from the repo."),
     critique: bool = typer.Option(True, help="Run the second pass that drops weak comments."),
     min_confidence: float = typer.Option(0.6, help="Drop comments less confident than this."),
