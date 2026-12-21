@@ -199,15 +199,17 @@ class LLM:
         return outcome["value"]
 
     def _cache_key(self, messages: list[dict], response_model: type[BaseModel], temperature: float) -> str:
-        payload = json.dumps(
-            {
-                "model": self.model,
-                "messages": messages,
-                "schema": response_model.model_json_schema(),
-                "temperature": temperature,
-            },
-            sort_keys=True,
-        )
+        key = {
+            "model": self.model,
+            "messages": messages,
+            "schema": response_model.model_json_schema(),
+            "temperature": temperature,
+        }
+        if self.extra:
+            # Different endpoints (api_base) or options can answer differently for the same model name.
+            # Only added when present, so existing cache entries stay valid.
+            key["extra"] = self.extra
+        payload = json.dumps(key, sort_keys=True, default=str)
         return hashlib.sha256(payload.encode()).hexdigest()
 
 

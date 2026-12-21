@@ -1,7 +1,7 @@
 """Runs a full review. The GitHub worker and the eval harness both call `review()`,
 so the eval numbers describe exactly what users get."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from redline.core.context import gather_context
@@ -20,10 +20,14 @@ class ReviewConfig:
     use_critique: bool = True
     min_confidence: float = 0.6
     max_comments: int = 5
+    # Extra options for the model call, e.g. api_base for a self-hosted or proxied endpoint.
+    llm_kwargs: dict = field(default_factory=dict)
 
 
-def review(repo: Path, base: str, head: str, config: ReviewConfig, llm: LLM | None = None) -> ReviewResult:
-    files = load_diff(repo, base, head)
+def review(
+    repo: Path, base: str, head: str, config: ReviewConfig, llm: LLM | None = None, *, base_is_merge_base: bool = False
+) -> ReviewResult:
+    files = load_diff(repo, base, head, base_is_merge_base=base_is_merge_base)
     return review_files(files, config, llm, repo=repo, head=head)
 
 
@@ -35,7 +39,7 @@ def review_files(
     repo: Path | None = None,
     head: str | None = None,
 ) -> ReviewResult:
-    llm = llm or LLM(config.model, api_key=config.api_key)
+    llm = llm or LLM(config.model, api_key=config.api_key, extra=config.llm_kwargs)
     result = ReviewResult(model=config.model)
     candidates = []
 

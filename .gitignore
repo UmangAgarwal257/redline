@@ -18,3 +18,9 @@ agent/evals/workspace/
 .vscode/
 .idea/
 .DS_Store
+
+# Local Postgres (scripts/dev-db.sh)
+.pgdata/
+
+# GitHub App private keys
+*.pem

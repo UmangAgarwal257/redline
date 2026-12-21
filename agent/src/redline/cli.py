@@ -59,6 +59,24 @@ def review_cmd(
         print_result(result, show_dropped)
 
 
+@app.command()
+def serve(host: str = "127.0.0.1", port: int = 8000) -> None:
+    """Run the webhook server that GitHub sends pull request events to."""
+    import uvicorn
+
+    from redline.api import create_app
+
+    uvicorn.run(create_app(), host=host, port=port)
+
+
+@app.command()
+def worker() -> None:
+    """Run a worker that reviews queued pull requests."""
+    from redline.worker import main as worker_main
+
+    worker_main()
+
+
 def print_result(result: ReviewResult, show_dropped: bool) -> None:
     if not result.comments:
         console.print("[green]No problems found.[/green]")

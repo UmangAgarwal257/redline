@@ -53,10 +53,15 @@ class FileDiff:
         return "\n".join(out)
 
 
-def git_diff(repo: Path, base: str, head: str) -> str:
-    """The diff a PR from `head` into `base` shows: changes since their merge base."""
+def git_diff(repo: Path, base: str, head: str, *, base_is_merge_base: bool = False) -> str:
+    """The diff a PR from `head` into `base` shows: changes since their merge base.
+
+    Pass base_is_merge_base=True when `base` already is the merge base (the GitHub
+    worker computes it), so shallow clones don't need the history to find it.
+    """
+    spec = f"{base}..{head}" if base_is_merge_base else f"{base}...{head}"
     result = subprocess.run(
-        ["git", "-C", str(repo), "diff", "--no-color", "--no-ext-diff", "-U3", f"{base}...{head}"],
+        ["git", "-C", str(repo), "diff", "--no-color", "--no-ext-diff", "-U3", spec],
         capture_output=True,
         text=True,
         check=True,
@@ -91,5 +96,5 @@ def parse_diff(diff_text: str) -> list[FileDiff]:
     return files
 
 
-def load_diff(repo: Path, base: str, head: str) -> list[FileDiff]:
-    return parse_diff(git_diff(repo, base, head))
+def load_diff(repo: Path, base: str, head: str, *, base_is_merge_base: bool = False) -> list[FileDiff]:
+    return parse_diff(git_diff(repo, base, head, base_is_merge_base=base_is_merge_base))
