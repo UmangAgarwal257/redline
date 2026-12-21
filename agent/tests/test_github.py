@@ -13,7 +13,8 @@ from redline.api import create_app
 from redline.core.models import DroppedComment, ReviewResult
 from redline.github.auth import AppCredentials, InstallationTokens, app_jwt
 from redline.github.format import comment_body, review_comments, review_summary, status_description
-from redline.github.webhook import review_request, verify_signature
+from redline.github.commands import parse_command
+from redline.github.webhook import parse_event, verify_signature
 
 from tests.test_review import comment
 
@@ -122,16 +123,52 @@ def test_signature_verification():
         ("issues", {"action": "opened"}, False),
     ],
 )
-def test_review_request(event, payload, queued):
-    req = review_request(event, payload)
-    assert (req is not None) == queued
-    if req:
-        assert (req.installation_id, req.repo, req.pr_number) == (99, "octo/app", 7)
+def test_pull_request_events(event, payload, queued):
+    task = parse_event(event, payload)
+    assert (task is not None) == queued
+    if task:
+        assert (task.kind, task.installation_id, task.repo, task.pr_number) == ("pr_event", 99, "octo/app", 7)
+        assert task.payload["action"] == payload["action"]
+
+
+def comment_payload(body: str, *, on_pr=True, bot=False, review=False, reply_to=None) -> dict:
+    user = {"login": "redline-app[bot]" if bot else "octocat", "type": "Bot" if bot else "User"}
+    comment = {"id": 501, "body": body, "user": user}
+    payload = {"action": "created", "installation": {"id": 99}, "repository": {"full_name": "octo/app"}, "sender": user, "comment": comment}
+    if review:
+        comment.update(path="shop/a.py", line=12, diff_hunk="@@ -1 +1 @@\n+x = 1", in_reply_to_id=reply_to)
+        payload["pull_request"] = {"number": 7, "head": {"sha": "h" * 40}}
+    else:
+        payload["issue"] = {"number": 7, **({"pull_request": {}} if on_pr else {})}
+    return payload
+
+
+def test_command_comments():
+    task = parse_event("issue_comment", comment_payload("/ask why cents?\nmore detail"))
+    assert task.kind == "command" and task.dedupe_key == "501" and task.head_sha == ""
+    assert task.payload["command"] == "ask" and task.payload["args"] == "why cents?\nmore detail"
+    assert parse_event("issue_comment", comment_payload("/ask hi", on_pr=False)) is None  # plain issue
+    assert parse_event("issue_comment", comment_payload("/review", bot=True)) is None  # never react to bots
+    assert parse_event("issue_comment", comment_payload("looks good /review")) is None  # not at the start
+    assert parse_event("issue_comment", comment_payload("/deploy now")) is None  # unknown command
+
+
+def test_command_in_review_thread_carries_line_context():
+    task = parse_event("pull_request_review_comment", comment_payload("/ask is this safe?", review=True, reply_to=400))
+    assert task.head_sha == "h" * 40
+    assert task.payload["thread"] == {"reply_to": 400, "path": "shop/a.py", "line": 12, "diff_hunk": "@@ -1 +1 @@\n+x = 1"}
+
+
+def test_parse_command():
+    assert parse_command("/Review") .name == "review"
+    assert parse_command("  /help  ").args == ""
+    assert parse_command("/ask") .args == ""
+    assert parse_command(None) is None and parse_command("hello") is None
 
 
 def test_webhook_endpoint_verifies_then_queues():
     queued = []
-    client = TestClient(create_app(SECRET, enqueue=lambda r: queued.append(r) or 1))
+    client = TestClient(create_app(SECRET, enqueue=lambda t: queued.append(t) or 1))
 
     body = json.dumps(pr_payload()).encode()
     bad = client.post("/webhooks/github", content=body, headers={"X-GitHub-Event": "pull_request", "X-Hub-Signature-256": sign(body, "wrong")})

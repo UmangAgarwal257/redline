@@ -1,11 +1,15 @@
-"""Takes review jobs from the queue and runs them. Start with `redline worker`.
+"""Takes jobs from the queue and runs them. Start with `redline worker`.
 
-For each job:
-1. Skip it if the PR was closed or has newer commits (a newer job covers those).
-2. Fetch just enough of the repo into a temp folder to diff the PR and read context.
-3. Run the same review engine the eval uses.
-4. Post one GitHub review with all inline comments, and set a `redline` commit status.
-Run several workers for more throughput: the queue hands each one a different job.
+Two kinds of jobs:
+- pr_event: a PR was opened or got new commits. Runs the tools .redline.toml
+  turns on automatically: describe (on open) and review (on open, and for each
+  push only the new commits).
+- command: someone typed /review, /describe, /ask, /improve, /docs, /changelog
+  or /help in a PR comment or an inline comment thread.
+
+Every job fetches just enough of the repo into a temp folder to diff the PR and
+read related code, then posts its results to GitHub. Run several workers for
+more throughput: the queue hands each one a different job.
 """
 
 import base64
@@ -21,12 +25,17 @@ from pathlib import Path
 import httpx
 
 from redline import db
-from redline.core.engine import ReviewConfig, review
-from redline.core.llm import LLMError
+from redline.config import RepoConfig, parse_config
+from redline.core.context import gather_context
+from redline.core.diff import load_diff, restrict_to_new_changes
+from redline.core.engine import ReviewConfig, review_files
+from redline.core.llm import LLM, LLMError
 from redline.core.models import ReviewResult
 from redline.github.auth import API, AppCredentials, InstallationTokens
 from redline.github.client import GitHubClient, GitHubError
+from redline.github.commands import help_text
 from redline.github.format import review_comments, review_summary, status_description
+from redline.tools import PRContext, ask, changelog, describe, improve
 
 log = logging.getLogger("redline.worker")
 
@@ -35,32 +44,57 @@ class Skip(Exception):
     """The job no longer needs doing."""
 
 
-def checkout(workdir: Path, clone_url: str, token: str | None, base_sha: str, pr_number: int, head_sha: str) -> str:
-    """Fetch the PR head and base into `workdir`. Returns the merge base.
+class Checkout:
+    """A temp folder with the PR fetched into it. The token is sent as a one-off HTTP
+    header, never put in the URL or git config, so it can't end up in logs or on disk."""
 
-    The token goes in a one-off HTTP header, never into the URL or git config, so it
-    can't end up in logs or on disk.
-    """
-    def git(*args: str) -> str:
+    def __init__(self, workdir: Path, clone_url: str, token: str | None, pr_number: int):
+        self.workdir = workdir
+        self.clone_url = clone_url
+        self.token = token
+        self.pr_number = pr_number
+        self.head_ref = f"+refs/pull/{pr_number}/head:refs/redline/head"
+
+    def git(self, *args: str, check: bool = True) -> str:
         auth = []
-        if token:
-            basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+        if self.token:
+            basic = base64.b64encode(f"x-access-token:{self.token}".encode()).decode()
             auth = ["-c", f"http.extraHeader=Authorization: Basic {basic}"]
-        return subprocess.run(
-            ["git", "-C", str(workdir), *auth, *args], capture_output=True, text=True, check=True
-        ).stdout.strip()
+        result = subprocess.run(["git", "-C", str(self.workdir), *auth, *args], capture_output=True, text=True, check=check)
+        return result.stdout.strip()
 
-    git("init", "-q")
-    git("fetch", "-q", "--no-tags", "--depth=50", clone_url, base_sha, f"+refs/pull/{pr_number}/head:refs/redline/head")
-    if git("rev-parse", "refs/redline/head") != head_sha:
-        raise Skip("PR has newer commits")
-    # Find where the PR branched off. Deepen the shallow history until git can see it.
-    for deepen in ("--deepen=200", "--deepen=2000", "--unshallow"):
+    def fetch(self, base_sha: str, head_sha: str) -> str:
+        """Fetch base and PR head. Returns the merge base."""
+        self.git("init", "-q")
+        self.git("fetch", "-q", "--no-tags", "--depth=50", self.clone_url, base_sha, self.head_ref)
+        if self.git("rev-parse", "refs/redline/head") != head_sha:
+            raise Skip("PR has newer commits")
+        for deepen in ("--deepen=200", "--deepen=2000", "--unshallow"):
+            try:
+                return self.git("merge-base", base_sha, head_sha)
+            except subprocess.CalledProcessError:
+                self.git("fetch", "-q", "--no-tags", deepen, self.clone_url, base_sha, self.head_ref)
+        return self.git("merge-base", base_sha, head_sha)
+
+    def has_commit(self, sha: str) -> bool:
+        """Make sure `sha` is available locally (fetching it if needed)."""
+        if self._exists(sha):
+            return True
         try:
-            return git("merge-base", base_sha, head_sha)
+            self.git("fetch", "-q", "--no-tags", "--depth=50", self.clone_url, sha)
         except subprocess.CalledProcessError:
-            git("fetch", "-q", "--no-tags", deepen, clone_url, base_sha, f"+refs/pull/{pr_number}/head:refs/redline/head")
-    return git("merge-base", base_sha, head_sha)
+            return False
+        return self._exists(sha)
+
+    def _exists(self, sha: str) -> bool:
+        return subprocess.run(["git", "-C", str(self.workdir), "cat-file", "-e", f"{sha}^{{commit}}"], capture_output=True).returncode == 0
+
+    def is_ancestor(self, older: str, newer: str) -> bool:
+        return subprocess.run(["git", "-C", str(self.workdir), "merge-base", "--is-ancestor", older, newer], capture_output=True).returncode == 0
+
+    def read(self, ref: str, path: str) -> str | None:
+        result = subprocess.run(["git", "-C", str(self.workdir), "show", f"{ref}:{path}"], capture_output=True, text=True)
+        return result.stdout if result.returncode == 0 else None
 
 
 class Worker:
@@ -82,6 +116,8 @@ class Worker:
         self.transport = transport
         self.stopping = False
 
+    # ------------------------------------------------------------------ loop
+
     def run_forever(self, idle_sleep: float = 2.0) -> None:
         signal.signal(signal.SIGTERM, lambda *_: setattr(self, "stopping", True))
         signal.signal(signal.SIGINT, lambda *_: setattr(self, "stopping", True))
@@ -96,7 +132,8 @@ class Worker:
         job = db.claim(self.conn)
         if job is None:
             return False
-        log.info("job %s: %s#%s @ %s (attempt %s)", job.id, job.repo, job.pr_number, job.head_sha[:8], job.attempts)
+        what = job.payload.get("command") or job.payload.get("action") or job.kind
+        log.info("job %s: %s#%s %s (attempt %s)", job.id, job.repo, job.pr_number, what, job.attempts)
         try:
             outcome = self.process(job)
             db.finish(self.conn, job.id, "done", outcome)
@@ -109,58 +146,208 @@ class Worker:
             state = db.fail(self.conn, job, message)
             log.warning("job %s failed (%s): %s", job.id, state, message)
             if state == "failed":
-                self._status(job, "error", f"Review failed: {message}")
+                self._report_failure(job, message)
         return True
 
+    # --------------------------------------------------------------- dispatch
+
     def process(self, job: db.Job) -> str:
-        gh = GitHubClient(self.tokens(job.installation_id), transport=self.transport, base_url=self.api_base)
+        gh = self._gh(job)
         pr = gh.get_pull(job.repo, job.pr_number)
         if pr.get("state") != "open":
             raise Skip("PR is closed")
-        if pr["head"]["sha"] != job.head_sha:
+        head = pr["head"]["sha"]
+        if job.kind == "pr_event" and head != job.head_sha:
             raise Skip("PR has newer commits")
 
-        self._status(job, "pending", "Reviewing…", gh)
+        command = job.payload.get("command")
+        if command:
+            self._acknowledge(gh, job)
+        if command == "help":
+            self._reply(gh, job, help_text())
+            return "posted help"
+
         with tempfile.TemporaryDirectory(prefix="redline-") as tmp:
-            workdir = Path(tmp)
-            token = self.tokens(job.installation_id)
-            merge_base = checkout(workdir, f"{self.clone_base}/{job.repo}.git", token, job.base_sha, job.pr_number, job.head_sha)
-            result = review(workdir, merge_base, job.head_sha, self.config(job), base_is_merge_base=True)
+            co = Checkout(Path(tmp), f"{self.clone_base}/{job.repo}.git", self.tokens(job.installation_id), job.pr_number)
+            base = pr["base"]["sha"]
+            merge_base = co.fetch(base, head)
+            cfg = parse_config(co.read(base, ".redline.toml"))
+            files = [f for f in load_diff(co.workdir, merge_base, head, base_is_merge_base=True) if not cfg.ignored(f.path)]
+            if not files:
+                raise Skip("no reviewable changes")
+            run = _Run(self, gh, job, pr, head, co, cfg, files)
 
-        review_id = self._post(gh, job, result)
-        db.save_review(self.conn, job, result, review_id)
-        gh.set_status(job.repo, job.head_sha, "success", status_description(result))
-        return f"{len(result.comments)} comments, {len(result.dropped)} dropped, {result.latency_s:.0f}s"
+            if job.kind == "pr_event":
+                return run.automatic(job.payload.get("action", ""))
+            return run.command(command, job.payload.get("args", ""))
 
-    def _post(self, gh: GitHubClient, job: db.Job, result: ReviewResult) -> int | None:
-        if not result.comments:
-            return None  # stay quiet: the commit status says "No issues found"
+    # ----------------------------------------------------------------- helpers
+
+    def _gh(self, job: db.Job) -> GitHubClient:
+        return GitHubClient(self.tokens(job.installation_id), transport=self.transport, base_url=self.api_base)
+
+    def _acknowledge(self, gh: GitHubClient, job: db.Job) -> None:
+        """React 👀 to the command comment so the author knows it was picked up."""
         try:
-            return gh.create_review(job.repo, job.pr_number, job.head_sha, review_summary(result), review_comments(result))["id"]
+            gh.react(job.repo, job.payload["comment_id"], "eyes", review_comment=job.payload.get("source") == "review_comment")
+        except (GitHubError, httpx.HTTPError, KeyError):
+            pass
+
+    def _reply(self, gh: GitHubClient, job: db.Job, body: str) -> None:
+        thread = job.payload.get("thread")
+        if thread:
+            gh.reply_in_thread(job.repo, job.pr_number, thread["reply_to"], body)
+        else:
+            gh.comment(job.repo, job.pr_number, body)
+
+    def _report_failure(self, job: db.Job, message: str) -> None:
+        try:
+            gh = self._gh(job)
+            if job.kind == "pr_event":
+                gh.set_status(job.repo, job.head_sha, "error", f"Review failed: {message}")
+            else:
+                self._reply(gh, job, f"⚠️ Redline couldn't run `/{job.payload.get('command')}`: {message}")
+        except (GitHubError, httpx.HTTPError) as exc:
+            log.warning("job %s: could not report failure: %s", job.id, exc)
+
+
+class _Run:
+    """Everything one job needs once the PR is checked out."""
+
+    def __init__(self, w: Worker, gh: GitHubClient, job: db.Job, pr: dict, head: str, co: Checkout, cfg: RepoConfig, files):
+        self.w, self.gh, self.job, self.pr, self.head, self.co, self.cfg, self.files = w, gh, job, pr, head, co, cfg, files
+        self.base_config = w.config(job)
+        self.llm = LLM(self.base_config.model, api_key=self.base_config.api_key, extra=self.base_config.llm_kwargs)
+        self._context: str | None = None
+
+    @property
+    def context(self) -> str:
+        if self._context is None:
+            self._context = gather_context(self.co.workdir, self.head, self.files)
+        return self._context
+
+    def pr_context(self, files=None) -> PRContext:
+        return PRContext(self.pr.get("title", ""), self.pr.get("body") or "", files or self.files, self.context, self.cfg.extra_instructions)
+
+    # -------------------------------------------------------------- automatic
+
+    def automatic(self, action: str) -> str:
+        done = []
+        if action in ("opened", "ready_for_review", "reopened") and self.cfg.describe.auto:
+            done.append(self.describe())
+        if self.cfg.review.auto:
+            done.append(self.review(incremental=action == "synchronize"))
+        return "; ".join(done) or "nothing enabled in .redline.toml"
+
+    # --------------------------------------------------------------- commands
+
+    def command(self, name: str, args: str) -> str:
+        if name == "review":
+            return self.review(incremental=False)
+        if name == "describe":
+            return self.describe()
+        if name == "ask":
+            return self.ask(args)
+        if name in ("improve", "docs"):
+            return self.improve(docs=name == "docs")
+        if name == "changelog":
+            return self.changelog()
+        raise Skip(f"unknown command {name}")
+
+    # ------------------------------------------------------------------ tools
+
+    def review(self, incremental: bool) -> str:
+        files, since = self.files, None
+        if incremental:
+            files, since = self._new_changes()
+            if not files:
+                return "review: no new changes since last review"
+        config = ReviewConfig(
+            model=self.base_config.model, api_key=self.base_config.api_key, llm_kwargs=self.base_config.llm_kwargs,
+            use_context=self.base_config.use_context, use_critique=self.base_config.use_critique,
+            min_confidence=self.cfg.review.min_confidence, max_comments=self.cfg.review.max_comments,
+            extra_instructions=self.cfg.extra_instructions,
+        )
+        self.gh.set_status(self.job.repo, self.head, "pending", "Reviewing…")
+        result = review_files(files, config, self.llm, repo=self.co.workdir, head=self.head)
+        review_id = self._post_review(result, since)
+        db.save_review(self.w.conn, self.job, result, review_id, head_sha=self.head)
+        self.gh.set_status(self.job.repo, self.head, "success", status_description(result))
+        scope = f" (new commits since {since[:7]})" if since else ""
+        return f"review{scope}: {len(result.comments)} comments, {len(result.dropped)} dropped"
+
+    def _new_changes(self):
+        """The part of the PR changed since Redline's last review, or the whole PR if that's unknown."""
+        last = db.last_reviewed_head(self.w.conn, self.job.repo, self.job.pr_number)
+        if not last or last == self.head:
+            return self.files, None
+        if not self.co.has_commit(last) or not self.co.is_ancestor(last, self.head):
+            return self.files, None  # force-push or unknown history: review everything
+        new = load_diff(self.co.workdir, last, self.head, base_is_merge_base=True)
+        return restrict_to_new_changes(self.files, new), last
+
+    def _post_review(self, result: ReviewResult, since: str | None) -> int | None:
+        if not result.comments:
+            return None
+        summary = review_summary(result)
+        if since:
+            summary = summary.replace("**Redline** found", f"**Redline** reviewed the new commits since `{since[:7]}` and found", 1)
+        try:
+            return self.gh.create_review(self.job.repo, self.job.pr_number, self.head, summary, review_comments(result))["id"]
         except GitHubError as exc:
             if "422" not in str(exc):
                 raise
-            # GitHub rejected an inline position. Don't lose the findings: post them in the review body.
-            log.warning("job %s: inline comments rejected, posting as one comment: %s", job.id, exc)
-            listing = "\n\n".join(f"**{c.path}:{c.line}** · " + c.title + "\n\n" + c.body for c in result.comments)
-            return gh.create_review(job.repo, job.pr_number, job.head_sha, review_summary(result) + "\n\n" + listing, [])["id"]
+            log.warning("job %s: inline comments rejected, posting as one comment: %s", self.job.id, exc)
+            listing = "\n\n".join(f"**{c.path}:{c.line}** · {c.title}\n\n{c.body}" for c in result.comments)
+            return self.gh.create_review(self.job.repo, self.job.pr_number, self.head, summary + "\n\n" + listing, [])["id"]
 
-    def _status(self, job: db.Job, state: str, description: str, gh: GitHubClient | None = None) -> None:
-        try:
-            gh = gh or GitHubClient(self.tokens(job.installation_id), transport=self.transport, base_url=self.api_base)
-            gh.set_status(job.repo, job.head_sha, state, description)
-        except (GitHubError, httpx.HTTPError) as exc:
-            log.warning("job %s: could not set status: %s", job.id, exc)
+    def describe(self) -> str:
+        d = describe.run(self.llm, self.pr_context())
+        body = describe.merge_into_body(self.pr.get("body"), describe.render(d))
+        self.gh.update_pull(self.job.repo, self.job.pr_number, body=body)
+        return f"describe: {len(d.changes)} files, risk {d.risk}"
+
+    def ask(self, question: str) -> str:
+        if not question.strip():
+            self.w._reply(self.gh, self.job, "Usage: `/ask <your question about this PR>`")
+            return "ask: empty question"
+        thread = dict(self.job.payload.get("thread") or {}) or None
+        if thread and thread.get("reply_to") != self.job.payload.get("comment_id"):
+            try:
+                thread["parent_body"] = self.gh.get_review_comment(self.job.repo, thread["reply_to"]).get("body", "")
+            except GitHubError:
+                pass
+        answer = ask.run(self.llm, self.pr_context(), question, thread)
+        self.w._reply(self.gh, self.job, ask.render(question, answer))
+        return "ask: answered"
+
+    def improve(self, docs: bool) -> str:
+        suggestions = improve.run(self.llm, self.pr_context(), docs=docs)
+        label = "documentation suggestion" if docs else "improvement"
+        if not suggestions:
+            self.w._reply(self.gh, self.job, f"Redline has no {label}s for this PR.")
+            return f"{'docs' if docs else 'improve'}: none"
+        n = len(suggestions)
+        body = f"**Redline** suggests {n} {label}{'s' if n != 1 else ''}. Each one can be committed with one click."
+        self.gh.create_review(self.job.repo, self.job.pr_number, self.head, body, improve.review_comments(suggestions))
+        return f"{'docs' if docs else 'improve'}: {n} suggestions"
+
+    def changelog(self) -> str:
+        entry = changelog.run(self.llm, self.pr_context())
+        has_changelog = self.co.read(self.head, "CHANGELOG.md") is not None
+        self.w._reply(self.gh, self.job, changelog.render(entry, self.job.pr_number, has_changelog))
+        return f"changelog: {entry.section}"
 
 
 def _describe(exc: Exception) -> str:
     if isinstance(exc, subprocess.CalledProcessError):
-        return f"git {exc.cmd[3:5] if len(exc.cmd) > 4 else ''} failed: {(exc.stderr or '').strip()[:200]}"
+        return f"git failed: {(exc.stderr or '').strip()[:200]}"
     return str(exc)[:300]
 
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     conn = db.connect()
     db.init_schema(conn)
     tokens = InstallationTokens(AppCredentials.from_env())

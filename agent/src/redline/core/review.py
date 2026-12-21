@@ -60,10 +60,13 @@ def batch_files(files: list[FileDiff], max_chars: int = MAX_CHARS_PER_REQUEST) -
     return batches
 
 
-def review_batch(llm: LLM, files: list[FileDiff], context: str | None = None) -> list[ReviewComment]:
+def review_batch(llm: LLM, files: list[FileDiff], context: str | None = None, extra_instructions: str = "") -> list[ReviewComment]:
+    system = SYSTEM_PROMPT
+    if extra_instructions:
+        system += f"\n\nRepository guidance from the maintainers:\n{extra_instructions}"
     out = llm.structured(
         [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": system},
             {"role": "user", "content": build_user_prompt(files, context)},
         ],
         ReviewOutput,

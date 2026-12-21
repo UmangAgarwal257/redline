@@ -89,21 +89,47 @@ def test_stuck_jobs_are_recovered(conn):
 
 
 class FakeGitHub:
-    def __init__(self, head_sha: str, state: str = "open"):
+    def __init__(self, head_sha: str, base_sha: str = "", state: str = "open", body: str = "Author notes."):
         self.head_sha = head_sha
+        self.base_sha = base_sha
         self.state = state
+        self.body = body
         self.calls: list[tuple[str, str, dict | None]] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content) if request.content else None
-        self.calls.append((request.method, request.url.path, body))
-        if request.method == "GET" and request.url.path == "/repos/octo/app/pulls/1":
-            return httpx.Response(200, json={"state": self.state, "head": {"sha": self.head_sha}})
-        if request.url.path == "/repos/octo/app/pulls/1/reviews":
+        path = request.url.path
+        self.calls.append((request.method, path, body))
+        if path == "/repos/octo/app/pulls/1" and request.method == "GET":
+            return httpx.Response(200, json={"state": self.state, "title": "Add stats", "body": self.body,
+                                             "head": {"sha": self.head_sha}, "base": {"sha": self.base_sha}})
+        if path == "/repos/octo/app/pulls/1" and request.method == "PATCH":
+            self.body = body["body"]
+            return httpx.Response(200, json={})
+        if path.endswith("/reviews"):
             return httpx.Response(200, json={"id": 555})
-        if "/statuses/" in request.url.path:
-            return httpx.Response(201, json={})
+        if "/statuses/" in path or path.endswith("/comments") or path.endswith("/replies") or path.endswith("/reactions"):
+            return httpx.Response(201, json={"id": 1})
+        if path.startswith("/repos/octo/app/pulls/comments/"):
+            return httpx.Response(200, json={"body": "Redline: this loop overruns."})
         return httpx.Response(404, json={"message": "not mocked"})
+
+    def posted(self, suffix: str) -> list[dict]:
+        return [b for m, p, b in self.calls if m in ("POST", "PATCH") and p.endswith(suffix)]
+
+
+# One canned model answer with every tool's fields; each tool reads the fields it needs.
+CANNED = {
+    "comments": [comment().model_dump()],
+    "summary": "Fixes how totals are computed.",
+    "changes": [{"path": "stats.py", "summary": "Change the loop bounds."}],
+    "risk": "medium",
+    "risk_notes": "Check the loop end.",
+    "answer": "Because `range(len(items) + 1)` goes one past the end.",
+    "suggestions": [],
+    "section": "Fixed",
+    "entries": ["Totals no longer crash on the last item"],
+}
 
 
 def serve_as_github(repo, tmp_path):
@@ -118,54 +144,120 @@ def serve_as_github(repo, tmp_path):
     return f"file://{tmp_path / 'gh'}", git("rev-parse", "main"), git("rev-parse", "pr")
 
 
-def make_worker(conn, fake, clone_base, canned):
-    config = ReviewConfig(model="openai/gpt-4o-mini", use_critique=False, llm_kwargs={"mock_response": json.dumps(canned)})
+def make_worker(conn, fake, clone_base, canned=None):
+    config = ReviewConfig(model="openai/gpt-4o-mini", use_critique=False,
+                          llm_kwargs={"mock_response": json.dumps(canned or CANNED)})
     return Worker(conn, lambda _id: "", lambda job: config, api_base="https://api.github.test",
                   clone_base=clone_base, transport=httpx.MockTransport(fake))
 
 
-def test_worker_reviews_a_pull_request_end_to_end(conn, make_repo, tmp_path):
+@pytest.fixture
+def playground(conn, make_repo, tmp_path):
     repo, _, _ = make_repo({"stats.py": BASE}, {"stats.py": HEAD})
     clone_base, base_sha, head_sha = serve_as_github(repo, tmp_path)
-    fake = FakeGitHub(head_sha)
-    canned = {"comments": [comment().model_dump()]}
-    worker = make_worker(conn, fake, clone_base, canned)
+    fake = FakeGitHub(head_sha, base_sha)
+    return repo, clone_base, base_sha, head_sha, fake
 
-    db.enqueue(conn, 99, "octo/app", 1, head_sha, base_sha)
+
+def test_opened_pr_gets_description_and_review(conn, playground):
+    repo, clone_base, base_sha, head_sha, fake = playground
+    worker = make_worker(conn, fake, clone_base)
+    db.enqueue(conn, 99, "octo/app", 1, head_sha, base_sha, payload={"action": "opened"})
     assert worker.run_once() is True
 
-    [review_post] = [c for c in fake.calls if c[1].endswith("/reviews")]
-    assert review_post[2]["commit_id"] == head_sha
-    [inline] = review_post[2]["comments"]
-    assert (inline["path"], inline["line"]) == ("stats.py", 3)
-    assert "````suggestion" in inline["body"]
-    statuses = [c[2]["state"] for c in fake.calls if "/statuses/" in c[1]]
-    assert statuses == ["pending", "success"]
-
+    assert fake.body.startswith("Author notes.\n\n<!-- redline:describe:start -->")
+    assert "Fixes how totals are computed." in fake.body
+    [review_post] = fake.posted("/reviews")
+    assert review_post["commit_id"] == head_sha
+    [inline] = review_post["comments"]
+    assert (inline["path"], inline["line"]) == ("stats.py", 3) and "````suggestion" in inline["body"]
+    assert [b["state"] for b in fake.posted(head_sha) if b and "state" in b] == ["pending", "success"]
     job = conn.execute("SELECT status, error FROM jobs").fetchone()
-    assert job["status"] == "done" and job["error"].startswith("1 comments")
-    saved = conn.execute("SELECT github_review_id, comments FROM reviews").fetchone()
-    assert saved["github_review_id"] == 555 and saved["comments"][0]["line"] == 3
+    assert job["status"] == "done" and job["error"].startswith("describe: 1 files, risk medium; review: 1 comments")
 
 
-def test_worker_skips_outdated_push(conn, make_repo, tmp_path):
-    repo, _, _ = make_repo({"stats.py": BASE}, {"stats.py": HEAD})
+def test_repo_config_turns_tools_off(conn, make_repo, tmp_path):
+    repo, _, _ = make_repo(
+        {"stats.py": BASE, ".redline.toml": "[review]\nauto = false\n[describe]\nauto = false\n"},
+        {"stats.py": HEAD},
+    )
     clone_base, base_sha, head_sha = serve_as_github(repo, tmp_path)
-    fake = FakeGitHub(head_sha="f" * 40)  # the PR moved on since this job was queued
-    worker = make_worker(conn, fake, clone_base, {"comments": []})
-    db.enqueue(conn, 99, "octo/app", 1, head_sha, base_sha)
+    fake = FakeGitHub(head_sha, base_sha)
+    db.enqueue(conn, 99, "octo/app", 1, head_sha, base_sha, payload={"action": "opened"})
+    make_worker(conn, fake, clone_base).run_once()
+    assert fake.posted("/reviews") == [] and fake.body == "Author notes."
+    assert conn.execute("SELECT error FROM jobs").fetchone()["error"] == "nothing enabled in .redline.toml"
+
+
+def test_new_push_reviews_only_new_commits(conn, playground):
+    repo, clone_base, base_sha, first_head, fake = playground
+    worker = make_worker(conn, fake, clone_base)
+    db.enqueue(conn, 99, "octo/app", 1, first_head, base_sha, payload={"action": "opened"})
     worker.run_once()
+
+    # Second push changes mean() only.
+    (repo / "stats.py").write_text(HEAD.replace("return total(items) / len(items)", "return total(items) / max(len(items), 1)"))
+    subprocess.run(["git", "-C", str(repo), "commit", "-qam", "push 2"], check=True)
+    subprocess.run(["git", "-C", str(repo), "update-ref", "refs/pull/1/head", "pr"], check=True)
+    second_head = subprocess.run(["git", "-C", str(repo), "rev-parse", "pr"], capture_output=True, text=True).stdout.strip()
+    fake.head_sha = second_head
+    canned = {**CANNED, "comments": [comment(line=9, title="Division guard hides empty input").model_dump()]}
+    worker = make_worker(conn, fake, clone_base, canned)
+    db.enqueue(conn, 99, "octo/app", 1, second_head, base_sha, payload={"action": "synchronize"})
+    worker.run_once()
+
+    note = conn.execute("SELECT error FROM jobs ORDER BY id DESC LIMIT 1").fetchone()["error"]
+    assert note.startswith(f"review (new commits since {first_head[:7]})")
+    second_review = fake.posted("/reviews")[-1]
+    assert second_review["body"].startswith(f"**Redline** reviewed the new commits since `{first_head[:7]}`")
+
+
+def test_ask_command_replies_in_conversation(conn, playground):
+    repo, clone_base, base_sha, head_sha, fake = playground
+    db.enqueue(conn, 99, "octo/app", 1, "", "", kind="command", dedupe_key="501",
+               payload={"command": "ask", "args": "why +1?", "comment_id": 501, "source": "issue_comment"})
+    make_worker(conn, fake, clone_base).run_once()
+    [reply] = fake.posted("/issues/1/comments")
+    assert reply["body"] == "> why +1?\n\nBecause `range(len(items) + 1)` goes one past the end."
+    assert fake.posted("/issues/comments/501/reactions") == [{"content": "eyes"}]
+
+
+def test_ask_in_inline_thread_replies_in_that_thread(conn, playground):
+    repo, clone_base, base_sha, head_sha, fake = playground
+    thread = {"reply_to": 400, "path": "stats.py", "line": 3, "diff_hunk": "@@ ..."}
+    db.enqueue(conn, 99, "octo/app", 1, head_sha, "", kind="command", dedupe_key="502",
+               payload={"command": "ask", "args": "is this safe?", "comment_id": 502, "source": "review_comment", "thread": thread})
+    make_worker(conn, fake, clone_base).run_once()
+    assert len(fake.posted("/pulls/1/comments/400/replies")) == 1
+    assert fake.posted("/issues/1/comments") == []
+    assert fake.posted("/pulls/comments/502/reactions") == [{"content": "eyes"}]
+
+
+def test_help_and_changelog_commands(conn, playground):
+    repo, clone_base, base_sha, head_sha, fake = playground
+    worker = make_worker(conn, fake, clone_base)
+    for i, name in enumerate(["help", "changelog"]):
+        db.enqueue(conn, 99, "octo/app", 1, "", "", kind="command", dedupe_key=str(600 + i),
+                   payload={"command": name, "args": "", "comment_id": 600 + i, "source": "issue_comment"})
+        worker.run_once()
+    help_reply, changelog_reply = [b["body"] for b in fake.posted("/issues/1/comments")]
+    assert "| `/ask` |" in help_reply
+    assert "### Fixed\n- Totals no longer crash on the last item (#1)" in changelog_reply
+
+
+def test_worker_skips_outdated_push(conn, playground):
+    repo, clone_base, base_sha, head_sha, fake = playground
+    fake.head_sha = "f" * 40  # the PR moved on since this job was queued
+    db.enqueue(conn, 99, "octo/app", 1, head_sha, base_sha, payload={"action": "opened"})
+    make_worker(conn, fake, clone_base).run_once()
     assert conn.execute("SELECT status, error FROM jobs").fetchone() == {"status": "skipped", "error": "PR has newer commits"}
-    assert not any(c[1].endswith("/reviews") for c in fake.calls)
+    assert fake.posted("/reviews") == []
 
 
-def test_worker_stays_quiet_when_nothing_found(conn, make_repo, tmp_path):
-    repo, _, _ = make_repo({"stats.py": BASE}, {"stats.py": HEAD})
-    clone_base, base_sha, head_sha = serve_as_github(repo, tmp_path)
-    fake = FakeGitHub(head_sha)
-    worker = make_worker(conn, fake, clone_base, {"comments": []})
-    db.enqueue(conn, 99, "octo/app", 1, head_sha, base_sha)
-    worker.run_once()
-    assert not any(c[1].endswith("/reviews") for c in fake.calls)
-    final = [c[2] for c in fake.calls if "/statuses/" in c[1]][-1]
-    assert final["state"] == "success" and final["description"] == "No issues found"
+def test_worker_stays_quiet_when_nothing_found(conn, playground):
+    repo, clone_base, base_sha, head_sha, fake = playground
+    db.enqueue(conn, 99, "octo/app", 1, head_sha, base_sha, payload={"action": "synchronize"})
+    make_worker(conn, fake, clone_base, {**CANNED, "comments": []}).run_once()
+    assert fake.posted("/reviews") == []
+    final = [b for b in fake.posted(head_sha) if b and "state" in b][-1]
+    assert final == {"state": "success", "description": "No issues found", "context": "redline"}

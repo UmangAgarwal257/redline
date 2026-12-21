@@ -22,6 +22,8 @@ class ReviewConfig:
     max_comments: int = 5
     # Extra options for the model call, e.g. api_base for a self-hosted or proxied endpoint.
     llm_kwargs: dict = field(default_factory=dict)
+    # Guidance from the repo's maintainers (.redline.toml), added to the review prompt.
+    extra_instructions: str = ""
 
 
 def review(
@@ -45,7 +47,7 @@ def review_files(
 
     for batch in batch_files(files):
         context = gather_context(repo, head, batch) if config.use_context and repo and head else None
-        raw = review_batch(llm, batch, context)
+        raw = review_batch(llm, batch, context, config.extra_instructions)
         kept, dropped = validate_locations(raw, batch)
         result.dropped.extend(dropped)
         if config.use_critique:

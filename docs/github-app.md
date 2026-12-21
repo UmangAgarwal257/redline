@@ -38,9 +38,10 @@ Open GitHub → **Settings → Developer settings → GitHub Apps → New GitHub
 | Contents | Read-only |
 | Pull requests | Read and write |
 | Commit statuses | Read and write |
+| Issues | Read-only (needed to receive `/commands` typed in PR comments) |
 | Metadata | Read-only (selected automatically) |
 
-**Subscribe to events:** ✅ Pull request
+**Subscribe to events:** ✅ Pull request · ✅ Issue comment · ✅ Pull request review comment
 
 **Where can this GitHub App be installed?** Only on this account.
 
@@ -77,7 +78,43 @@ uv run --project agent redline worker            # 3. review worker
 npx smee-client --url https://smee.io/AbC123 --target http://localhost:8000/webhooks/github   # 4. relay
 ```
 
-## 6. Try it
+## 6. Commands
+
+Type these at the start of a comment on a pull request:
+
+| Command | What it does |
+|---|---|
+| `/review` | Review the whole PR for bugs again |
+| `/describe` | Write a summary and a table of changes into the PR description |
+| `/ask <question>` | Answer a question about the PR. Reply `/ask ...` on an inline comment to ask about that line |
+| `/improve` | Suggest committable improvements that aren't bugs |
+| `/docs` | Suggest docstrings or doc comments for changed functions |
+| `/changelog` | Draft a CHANGELOG entry |
+| `/help` | List the commands |
+
+Redline reacts with 👀 when it picks up a command.
+
+## 7. Configure per repo (optional)
+
+Add `.redline.toml` to the repo's default branch. It's read from the PR's base
+branch, so a pull request can't change the rules it's reviewed by.
+
+```toml
+[review]
+auto = true                  # review every PR automatically, then each new push
+min_confidence = 0.6         # drop comments the model is less sure about
+max_comments = 5
+ignore = ["docs/**", "*.lock"]
+extra_instructions = "Money is always integer cents."
+
+[describe]
+auto = true                  # write a summary into the description when a PR opens
+
+[improve]
+auto = false
+```
+
+## 8. Try it
 
 Open a pull request on the test repo with a small bug in it. Within a minute you should see:
 

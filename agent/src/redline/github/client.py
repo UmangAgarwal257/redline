@@ -45,3 +45,22 @@ class GitHubClient:
         if target_url:
             payload["target_url"] = target_url
         return self._request("POST", f"/repos/{repo}/statuses/{sha}", json=payload)
+
+    def update_pull(self, repo: str, number: int, **fields) -> dict:
+        return self._request("PATCH", f"/repos/{repo}/pulls/{number}", json=fields)
+
+    def comment(self, repo: str, number: int, body: str) -> dict:
+        """A comment in the PR's conversation tab."""
+        return self._request("POST", f"/repos/{repo}/issues/{number}/comments", json={"body": body})
+
+    def reply_in_thread(self, repo: str, number: int, comment_id: int, body: str) -> dict:
+        """A reply inside an inline review-comment thread."""
+        return self._request("POST", f"/repos/{repo}/pulls/{number}/comments/{comment_id}/replies", json={"body": body})
+
+    def get_review_comment(self, repo: str, comment_id: int) -> dict:
+        return self._request("GET", f"/repos/{repo}/pulls/comments/{comment_id}")
+
+    def react(self, repo: str, comment_id: int, content: str, *, review_comment: bool = False) -> dict:
+        """Add a reaction (e.g. "eyes") to show a command was picked up."""
+        kind = "pulls" if review_comment else "issues"
+        return self._request("POST", f"/repos/{repo}/{kind}/comments/{comment_id}/reactions", json={"content": content})

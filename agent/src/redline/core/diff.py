@@ -98,3 +98,39 @@ def parse_diff(diff_text: str) -> list[FileDiff]:
 
 def load_diff(repo: Path, base: str, head: str, *, base_is_merge_base: bool = False) -> list[FileDiff]:
     return parse_diff(git_diff(repo, base, head, base_is_merge_base=base_is_merge_base))
+
+
+def restrict_to_new_changes(full: list[FileDiff], new: list[FileDiff]) -> list[FileDiff]:
+    """Keep only the parts of the PR diff touched by the latest commits.
+
+    `full` is the whole PR (merge base -> head), `new` is just the latest commits
+    (last reviewed head -> head). Positions come from `full`, so they stay valid
+    for GitHub comments. Within each kept hunk, lines added by earlier commits are
+    shown as plain context, and removed lines are kept only directly before a new
+    change, so the reviewer focuses on what's new.
+    """
+    new_lines = {f.path: f.added_lines for f in new}
+    out = []
+    for fd in full:
+        touched = new_lines.get(fd.path)
+        if not touched:
+            continue
+        hunks = []
+        for h in fd.hunks:
+            if not any(marker == "+" and n in touched for n, marker, _ in h.lines):
+                continue
+            lines: list[tuple[int | None, str, str]] = []
+            for i, (n, marker, text) in enumerate(h.lines):
+                if marker == "+":
+                    lines.append((n, "+" if n in touched else " ", text))
+                elif marker == "-":
+                    following = next((m for m in h.lines[i + 1 :] if m[1] != "-"), None)
+                    if following is not None and following[1] == "+" and following[0] in touched:
+                        lines.append((n, marker, text))
+                else:
+                    lines.append((n, marker, text))
+            hunks.append(Hunk(h.new_start, h.new_end, lines))
+        if hunks:
+            added = {n for h in hunks for n, marker, _ in h.lines if marker == "+" and n is not None}
+            out.append(FileDiff(fd.path, fd.language, fd.is_new, hunks, added, set(fd.commentable_lines)))
+    return out

@@ -11,10 +11,10 @@ from collections.abc import Callable
 from fastapi import FastAPI, Header, HTTPException, Request
 
 from redline import db
-from redline.github.webhook import ReviewRequest, review_request, verify_signature
+from redline.github.webhook import Task, parse_event, verify_signature
 
 
-def create_app(webhook_secret: str | None = None, enqueue: Callable[[ReviewRequest], int | None] | None = None) -> FastAPI:
+def create_app(webhook_secret: str | None = None, enqueue: Callable[[Task], int | None] | None = None) -> FastAPI:
     secret = webhook_secret or os.environ.get("GITHUB_WEBHOOK_SECRET")
     if not secret:
         raise RuntimeError("Set GITHUB_WEBHOOK_SECRET.")
@@ -23,8 +23,11 @@ def create_app(webhook_secret: str | None = None, enqueue: Callable[[ReviewReque
         conn = db.connect()
         db.init_schema(conn)
 
-        def enqueue(r: ReviewRequest) -> int | None:
-            return db.enqueue(conn, r.installation_id, r.repo, r.pr_number, r.head_sha, r.base_sha)
+        def enqueue(t: Task) -> int | None:
+            return db.enqueue(
+                conn, t.installation_id, t.repo, t.pr_number, t.head_sha, t.base_sha,
+                kind=t.kind, payload=t.payload, dedupe_key=t.dedupe_key,
+            )
 
     app = FastAPI(title="Redline")
 
@@ -43,10 +46,10 @@ def create_app(webhook_secret: str | None = None, enqueue: Callable[[ReviewReque
             raise HTTPException(status_code=401, detail="bad signature")
         if x_github_event == "ping":
             return {"ok": True, "pong": True}
-        req = review_request(x_github_event, json.loads(body))
-        if req is None:
+        task = parse_event(x_github_event, json.loads(body))
+        if task is None:
             return {"ok": True, "queued": False}
-        job_id = enqueue(req)
+        job_id = enqueue(task)
         return {"ok": True, "queued": job_id is not None, "job_id": job_id}
 
     return app

@@ -7,7 +7,7 @@ different job safely. A job that fails is retried with growing delays.
 
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 
 import psycopg
@@ -28,10 +28,17 @@ CREATE TABLE IF NOT EXISTS jobs (
     error           TEXT,
     run_after       TIMESTAMPTZ NOT NULL DEFAULT now(),
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE (repo, pr_number, head_sha)              -- the same push never queues twice
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS jobs_ready ON jobs (status, run_after);
+
+-- Stage 5: jobs are either automatic PR events or commands typed in comments.
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'pr_event';   -- pr_event | command
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS payload JSONB NOT NULL DEFAULT '{}';
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS dedupe_key TEXT NOT NULL DEFAULT '';
+ALTER TABLE jobs DROP CONSTRAINT IF EXISTS jobs_repo_pr_number_head_sha_key;
+-- The same push, or the same command comment, never queues twice.
+CREATE UNIQUE INDEX IF NOT EXISTS jobs_dedupe ON jobs (repo, pr_number, head_sha, kind, dedupe_key);
 
 CREATE TABLE IF NOT EXISTS reviews (
     id              BIGSERIAL PRIMARY KEY,
@@ -48,6 +55,7 @@ CREATE TABLE IF NOT EXISTS reviews (
     github_review_id BIGINT,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE reviews ADD COLUMN IF NOT EXISTS tool TEXT NOT NULL DEFAULT 'review';
 """
 
 
@@ -60,6 +68,8 @@ class Job:
     head_sha: str
     base_sha: str
     attempts: int
+    kind: str = "pr_event"
+    payload: dict = field(default_factory=dict)
     status: str = "queued"
     error: str | None = None
     created_at: datetime | None = None
@@ -76,14 +86,25 @@ def init_schema(conn: psycopg.Connection) -> None:
     conn.execute(SCHEMA)
 
 
-def enqueue(conn, installation_id: int, repo: str, pr_number: int, head_sha: str, base_sha: str) -> int | None:
-    """Queue a review. Returns the job id, or None if this exact push was already queued."""
+def enqueue(
+    conn,
+    installation_id: int,
+    repo: str,
+    pr_number: int,
+    head_sha: str,
+    base_sha: str,
+    *,
+    kind: str = "pr_event",
+    payload: dict | None = None,
+    dedupe_key: str = "",
+) -> int | None:
+    """Queue a job. Returns its id, or None if the same push or comment was already queued."""
     row = conn.execute(
-        """INSERT INTO jobs (installation_id, repo, pr_number, head_sha, base_sha)
-           VALUES (%s, %s, %s, %s, %s)
-           ON CONFLICT (repo, pr_number, head_sha) DO NOTHING
+        """INSERT INTO jobs (installation_id, repo, pr_number, head_sha, base_sha, kind, payload, dedupe_key)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+           ON CONFLICT (repo, pr_number, head_sha, kind, dedupe_key) DO NOTHING
            RETURNING id""",
-        (installation_id, repo, pr_number, head_sha, base_sha),
+        (installation_id, repo, pr_number, head_sha, base_sha, kind, json.dumps(payload or {}), dedupe_key),
     ).fetchone()
     return row["id"] if row else None
 
@@ -99,7 +120,7 @@ def claim(conn) -> Job | None:
                FOR UPDATE SKIP LOCKED
                LIMIT 1
            )
-           RETURNING id, installation_id, repo, pr_number, head_sha, base_sha, attempts, status, error, created_at"""
+           RETURNING id, installation_id, repo, pr_number, head_sha, base_sha, attempts, kind, payload, status, error, created_at"""
     ).fetchone()
     return Job(**row) if row else None
 
@@ -134,16 +155,25 @@ def recover_stuck(conn, older_than_minutes: int = 15) -> int:
     return len(rows)
 
 
-def save_review(conn, job: Job, result, github_review_id: int | None) -> int:
+def save_review(conn, job: Job, result, github_review_id: int | None, *, head_sha: str | None = None, tool: str = "review") -> int:
     row = conn.execute(
         """INSERT INTO reviews (job_id, repo, pr_number, head_sha, model, comments, dropped,
-                                calls, cost_usd, latency_s, github_review_id)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+                                calls, cost_usd, latency_s, github_review_id, tool)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
         (
-            job.id, job.repo, job.pr_number, job.head_sha, result.model,
+            job.id, job.repo, job.pr_number, head_sha or job.head_sha, result.model,
             json.dumps([c.model_dump() for c in result.comments]),
             json.dumps([d.model_dump() for d in result.dropped]),
-            result.calls, result.cost_usd, result.latency_s, github_review_id,
+            result.calls, result.cost_usd, result.latency_s, github_review_id, tool,
         ),
     ).fetchone()
     return row["id"]
+
+
+def last_reviewed_head(conn, repo: str, pr_number: int) -> str | None:
+    """The commit Redline last reviewed on this PR, for incremental reviews."""
+    row = conn.execute(
+        "SELECT head_sha FROM reviews WHERE repo = %s AND pr_number = %s AND tool = 'review' ORDER BY id DESC LIMIT 1",
+        (repo, pr_number),
+    ).fetchone()
+    return row["head_sha"] if row else None
