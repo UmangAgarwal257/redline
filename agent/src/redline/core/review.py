@@ -13,6 +13,16 @@ Your only job is to find defects this change introduces that would make the code
 logic errors, off-by-one errors, wrong conditions, null/None/nil handling, unhandled errors,
 broken edge cases, race conditions, resource leaks, security holes, and API misuse.
 
+How to review (write your working in the `analysis` field before listing comments):
+1. For each changed function, work out what it is supposed to do, from its name, signature, docstring,
+   comments, and how callers in the related code use it.
+2. Go through the changed lines one at a time. For each condition, loop, index, calculation, return
+   value and early exit, trace it with concrete inputs, including edge cases (empty, zero, one,
+   negative, None/null/nil, the exact boundary value), and check the result matches the intent.
+3. Check the code agrees with its own comments and docstring, and that arguments are passed in the
+   order and type the callee expects.
+4. Only then decide which problems are real.
+
 Rules:
 - Comment only on problems you can tie to a concrete failure: say what input or situation breaks it.
 - Do NOT comment on style, naming, formatting, missing docs, missing tests, or "consider" suggestions.

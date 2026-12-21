@@ -39,6 +39,12 @@ class ReviewComment(BaseModel):
 
 
 class ReviewOutput(BaseModel):
+    # Comes first, so the model reasons through the code before committing to comments.
+    # Never shown to users.
+    analysis: str = Field(
+        default="",
+        description="Brief working notes: what each changed function should do, and what you traced to check it.",
+    )
     comments: list[ReviewComment] = Field(default_factory=list)
 
 
