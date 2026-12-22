@@ -85,6 +85,7 @@ def test_run_tests_in_container(fake_docker, tmp_path, monkeypatch):
     assert (work / "tests/test_a.py").read_text().startswith("def test_a")
     args = fake_docker.read_text()
     assert "--memory 2g" in args and "--pids-limit 512" in args and "python:3.12-slim" in args
+    assert ":/src:ro" in args and "cp -a /src /work" in args
 
     monkeypatch.setenv("FAKE_EXIT", "1")
     assert run_tests(work, "python", "tests/test_a.py", "x").status == "failed"

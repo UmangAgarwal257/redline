@@ -2,7 +2,8 @@
 
 Tests come from a pull request plus a model, so they're untrusted code. They run
 in a fresh container per run, with CPU, memory and process limits and a time
-limit, against a copy of the checkout. Dependencies are installed inside the
+limit. The checkout is mounted read-only and copied inside the container, so
+the tests can't modify the host. Dependencies are installed inside the
 container, so it needs network access for that step.
 
 Enable with REDLINE_SANDBOX=docker. Without it, /test posts tests marked "not run".
@@ -75,14 +76,14 @@ def run_tests(workdir: Path, lang: str, test_path: str, code: str, timeout: int 
         "512",
         "--security-opt",
         "no-new-privileges",
+        # Mount the code read-only and copy it inside, so nothing the tests do (as root, in the
+        # container) can write to or leave undeletable files on the host.
         "-v",
-        f"{workdir.resolve()}:/work",
-        "-w",
-        "/work",
+        f"{workdir.resolve()}:/src:ro",
         IMAGES[lang],
         "sh",
         "-c",
-        test_command(lang, test_path),
+        f"cp -a /src /work && cd /work && {test_command(lang, test_path)}",
     ]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
