@@ -25,7 +25,9 @@ from redline.core.lang import detect_language, is_ignored
 from redline.evals.mutate import OPERATORS, Mutation, find_mutations
 
 EVALS_DIR = Path(__file__).resolve().parents[3] / "evals"
-DATA_DIR = EVALS_DIR / "data"
+# Case files and labels live in a private, separately versioned folder (see evals/README.md).
+PRIVATE_DIR = EVALS_DIR / "private"
+DATA_DIR = PRIVATE_DIR / "data"
 WORKSPACE = EVALS_DIR / "workspace"
 
 # Small, well-tested projects with plenty of self-contained functions.

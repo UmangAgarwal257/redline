@@ -2,7 +2,7 @@
 
 How Redline measures its own review quality.
 
-## Cases (`data/`)
+## Cases (`private/data/`, not published)
 
 | File | What it is |
 |---|---|
@@ -32,15 +32,30 @@ Any model can only reason about code it's shown, so this measures Redline's own 
 uv run --project agent python -m redline.evals.context_eval --lang all --show-misses
 ```
 
-For every case it checks that the reviewer sees the function containing the bug (whole if up to
-80 lines; otherwise its signature and 15 lines either side of the bug) and the definitions of
-functions called within a line of the bug that exist in the repo's real source.
+It checks that the reviewer sees the function containing the bug and the definitions of functions called
+next to it.
+
+## Results (headline)
+
+Test split, 92 cases across six languages (planted bugs, real bugs from SWE-bench Verified and
+Multi-SWE-bench, and clean PRs), default pipeline:
+
+| Model | Real bugs caught | Comments correct |
+|---|---|---|
+| GPT-6 Luna (through the Codex CLI) | 72% | 90% |
+| Gemini 3.5 Flash Lite (free tier) | 40% | 92% |
+
+Context retrieval (no model needed): the function around the bug and the definitions it calls are shown
+to the reviewer in 100% of measured cases, in all six languages. Generated tests (`/test`) catch 6 of 10
+planted bugs when run in the sandbox.
+
+Case files, judge tie-breaks and detailed per-language tables are kept in `private/` (not published).
 
 ## Scoring
 
 A comment within 5 lines of the bug is judged by two models from different providers. Both must
-agree it describes the bug. Disagreements (or an unavailable judge) are tie-broken by hand in
-`labels.jsonl` and count as misses until then.
+agree it describes the bug. Disagreements (or an unavailable judge) are tie-broken by hand, with a written
+reason, and count as misses until then.
 
 ## Rebuilding the cases
 

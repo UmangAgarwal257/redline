@@ -18,7 +18,7 @@ from redline.core.llm import LLM, LLMError
 from redline.core.models import ReviewComment
 from redline.evals.dataset import EVALS_DIR, Case
 
-LABELS_FILE = EVALS_DIR / "labels.jsonl"
+LABELS_FILE = EVALS_DIR / "private" / "labels.jsonl"
 
 JUDGE_PROMPT = """You grade an automated code reviewer.
 
