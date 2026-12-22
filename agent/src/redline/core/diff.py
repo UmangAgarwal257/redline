@@ -35,6 +35,8 @@ class FileDiff:
     commentable_lines: set[int] = field(default_factory=set)
     # New-file lines next to where code was deleted. Deleting a check can be the bug.
     removed_at: set[int] = field(default_factory=set)
+    # The whole file at the PR's head, when known: lets fixes be checked before they're posted.
+    source: str | None = None
 
     @property
     def changed_lines(self) -> set[int]:
@@ -113,7 +115,12 @@ def _nearest(n: int, lines: set[int]) -> int:
 
 
 def load_diff(repo: Path, base: str, head: str, *, base_is_merge_base: bool = False) -> list[FileDiff]:
-    return parse_diff(git_diff(repo, base, head, base_is_merge_base=base_is_merge_base))
+    files = parse_diff(git_diff(repo, base, head, base_is_merge_base=base_is_merge_base))
+    for fd in files:
+        shown = subprocess.run(["git", "-C", str(repo), "show", f"{head}:{fd.path}"], capture_output=True)
+        if shown.returncode == 0:
+            fd.source = shown.stdout.decode(errors="replace")
+    return files
 
 
 def restrict_to_new_changes(full: list[FileDiff], new: list[FileDiff]) -> list[FileDiff]:
@@ -148,5 +155,5 @@ def restrict_to_new_changes(full: list[FileDiff], new: list[FileDiff]) -> list[F
             hunks.append(Hunk(h.new_start, h.new_end, lines))
         if hunks:
             added = {n for h in hunks for n, marker, _ in h.lines if marker == "+" and n is not None}
-            out.append(FileDiff(fd.path, fd.language, fd.is_new, hunks, added, set(fd.commentable_lines)))
+            out.append(FileDiff(fd.path, fd.language, fd.is_new, hunks, added, set(fd.commentable_lines), source=fd.source))
     return out

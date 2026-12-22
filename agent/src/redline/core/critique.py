@@ -12,6 +12,7 @@ Developers uninstall bots that post noise, so Redline favours precision:
 from pydantic import BaseModel, Field
 
 from redline.core.diff import FileDiff
+from redline.core.grammar import parse
 from redline.core.llm import LLM
 from redline.core.models import DroppedComment, ReviewComment
 
@@ -105,7 +106,7 @@ def _priority_key(c: ReviewComment):
 
 
 def _check_fix(c: ReviewComment, fd: FileDiff | None) -> ReviewComment:
-    """Remove a suggested fix that is empty or identical to the current code."""
+    """Remove a suggested fix that is empty, identical to the current code, or breaks the file."""
     if c.suggested_fix is None or fd is None:
         return c
     start = c.start_line or c.line
@@ -114,7 +115,44 @@ def _check_fix(c: ReviewComment, fd: FileDiff | None) -> ReviewComment:
         return c.model_copy(update={"suggested_fix": None})
     if _normalize(c.suggested_fix) == _normalize("\n".join(current)):  # type: ignore[arg-type]
         return c.model_copy(update={"suggested_fix": None})
+    if not fix_applies(fd, start, c.line, c.suggested_fix):
+        return c.model_copy(update={"suggested_fix": None})
     return c
+
+
+def fix_applies(fd: FileDiff, start: int, end: int, fix: str) -> bool:
+    """Would committing `fix` over lines start..end leave a working file?
+
+    Catches the two ways suggestions broke code in evals: a fix that covers more lines
+    than its range (so the lines after it end up duplicated) and a fix that isn't valid
+    code. Files that can't be checked (unknown source or language) pass.
+    """
+    if fd.source is None or not fd.language:
+        return True
+    lines = fd.source.splitlines(keepends=True)
+    fix_lines = fix.rstrip("\n").splitlines()
+    after = [line.strip() for line in lines[end:] if line.strip()]
+    tail = [line.strip() for line in fix_lines if line.strip()]
+    if len(fix_lines) > end - start + 1 and after and tail and tail[-1] == after[0]:
+        return False  # the fix already includes the code that follows its range
+    if _parses(fd.language, fd.source) is False:
+        return True  # the file doesn't parse as it is, so parsing can't judge the fix
+    patched = "".join(lines[: start - 1]) + fix.rstrip("\n") + "\n" + "".join(lines[end:])
+    return _parses(fd.language, patched) is not False
+
+
+def _parses(lang: str, source: str) -> bool | None:
+    root = parse(lang, source.encode())
+    if root is None:
+        return None
+    if root.has_error:
+        return False
+    if lang == "python":
+        try:
+            compile(source, "<fix>", "exec", dont_inherit=True)
+        except (SyntaxError, ValueError):
+            return False
+    return True
 
 
 def _normalize(code: str) -> str:

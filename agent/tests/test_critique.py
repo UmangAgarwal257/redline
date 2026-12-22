@@ -74,3 +74,18 @@ def test_engine_runs_review_then_critique(make_repo, tmp_path):
     result = review_files(files, ReviewConfig(model=llm.model), llm, repo=repo, head=head)
     assert result.calls == 2
     assert [(c.path, c.line) for c in result.comments] == [("stats.py", 3)]
+
+
+def test_fixes_that_break_the_file_are_dropped(make_repo):
+    repo, base, head = make_repo({"stats.py": BASE}, {"stats.py": HEAD})
+    files = load_diff(repo, base, head)
+    fd = files[0]
+    from redline.core.critique import fix_applies
+
+    assert fix_applies(fd, 3, 3, "    for i in range(len(items)):")
+    # Covers more lines than its range: the line after it would be duplicated.
+    assert not fix_applies(fd, 3, 3, "    for i in range(len(items)):\n        result += items[i]")
+    # Not valid Python.
+    assert not fix_applies(fd, 3, 3, "    for i in range(len(items):")
+    kept, _ = apply_limits([comment(suggested_fix="    for i in range(len(items):")], files, 0.0, 5)
+    assert kept[0].suggested_fix is None  # the comment stays, the broken fix goes
