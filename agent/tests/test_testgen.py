@@ -62,6 +62,9 @@ def test_render_reports_the_run():
 
 def test_commands_per_language():
     assert "pytest" in command_for("python", "tests/test_a.py")
+    assert command_for("typescript", "a.test.ts", "vitest").endswith("npx vitest run a.test.ts")
+    assert command_for("typescript", "a.test.ts").endswith("node --experimental-strip-types --test a.test.ts")
+    assert command_for("javascript", "a.test.js", "jest").endswith("npx jest a.test.js")
     assert command_for("go", "pkg/a_redline_test.go") == "go test ./pkg/..."
     assert command_for("rust", "tests/redline_buf.rs") == "cargo test --quiet --test redline_buf"
     assert "-Dtest=GsonRedlineTest" in command_for("java", "src/test/java/com/x/GsonRedlineTest.java")

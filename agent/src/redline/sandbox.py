@@ -19,13 +19,13 @@ IMAGES = {
     "python": "python:3.12-slim",
     "javascript": "node:22-slim",
     "typescript": "node:22-slim",
-    "go": "golang:1.24",
-    "rust": "rust:1.85-slim",
+    "go": "golang:1",  # latest stable: real repos often need a recent toolchain
+    "rust": "rust:1-slim",
     "java": "maven:3.9-eclipse-temurin-21",
 }
 
 
-def test_command(lang: str, test_path: str) -> str:
+def test_command(lang: str, test_path: str, framework: str = "") -> str:
     """The shell command that installs what's needed and runs one test file."""
     p = PurePosixPath(test_path)
     if lang == "python":
@@ -35,10 +35,16 @@ def test_command(lang: str, test_path: str) -> str:
             f"python -m pytest -q -rA -p no:cacheprovider {test_path}"
         )
     if lang in ("javascript", "typescript"):
-        return (
-            "(npm ci --silent --no-audit --no-fund || npm install --silent --no-audit --no-fund) >/dev/null 2>&1; "
-            f"(npx --yes vitest run {test_path} || npx --yes jest {test_path} || node --test {test_path})"
-        )
+        install = "(npm ci --silent --no-audit --no-fund || npm install --silent --no-audit --no-fund) >/dev/null 2>&1; "
+        if framework == "vitest":
+            return install + f"npx vitest run {test_path}"
+        if framework == "jest":
+            return install + f"npx jest {test_path}"
+        if framework == "mocha":
+            return install + f"npx mocha {test_path}"
+        # Node's built-in runner; TypeScript needs type stripping (Node 22+).
+        strip = "--experimental-strip-types " if lang == "typescript" else ""
+        return install + f"node {strip}--test {test_path}"
     if lang == "go":
         return f"go test ./{p.parent}/..."
     if lang == "rust":
@@ -68,7 +74,7 @@ def enabled() -> bool:
     return os.environ.get("REDLINE_SANDBOX") == "docker" and shutil.which(os.environ.get("REDLINE_DOCKER", "docker")) is not None
 
 
-def run_tests(workdir: Path, lang: str, test_path: str, code: str, timeout: int = 600) -> RunResult:
+def run_tests(workdir: Path, lang: str, test_path: str, code: str, timeout: int = 600, framework: str = "") -> RunResult:
     """Write `code` to `test_path` inside a copy of `workdir` and run it in a container."""
     docker = os.environ.get("REDLINE_DOCKER", "docker")
     target = workdir / test_path
@@ -93,7 +99,7 @@ def run_tests(workdir: Path, lang: str, test_path: str, code: str, timeout: int 
         IMAGES[lang],
         "sh",
         "-c",
-        f"cp -a /src /work && cd /work && {test_command(lang, test_path)}",
+        f"cp -a /src /work && cd /work && {test_command(lang, test_path, framework)}",
     ]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)

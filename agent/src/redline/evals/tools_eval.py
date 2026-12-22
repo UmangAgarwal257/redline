@@ -189,8 +189,8 @@ def test_eval(lang: str = "python", count: int = 10, model: str = DEFAULT_MODEL)
         path = testgen.safe_path(
             t.path, testgen.default_path(case.path, lang), exists=lambda p, r=repo, h=head_ok: _read(r, h, p) is not None
         )
-        on_correct, out_correct, per_ok = _run_at(repo, head_ok, lang, path, t.code)
-        on_buggy, _, per_bug = _run_at(repo, head_bug, lang, path, t.code)
+        on_correct, out_correct, per_ok = _run_at(repo, head_ok, lang, path, t.code, framework)
+        on_buggy, _, per_bug = _run_at(repo, head_bug, lang, path, t.code, framework)
         valid = [name for name, st in per_ok.items() if st == "passed"]  # tests right about the correct code
         catching = [name for name in valid if per_bug.get(name) in ("failed", "error")]
         rows.append(
@@ -236,11 +236,11 @@ def _read(repo: Path, ref: str, path: str) -> str | None:
     return r.stdout if r.returncode == 0 else None
 
 
-def _run_at(repo: Path, ref: str, lang: str, test_path: str, code: str) -> tuple[str, str, dict]:
+def _run_at(repo: Path, ref: str, lang: str, test_path: str, code: str, framework: str = "") -> tuple[str, str, dict]:
     with tempfile.TemporaryDirectory(prefix="redline-test-") as tmp:
         subprocess.run(["git", "-C", str(repo), "worktree", "add", "-q", "--detach", tmp + "/wt", ref], check=True)
         try:
-            result = sandbox.run_tests(Path(tmp) / "wt", lang, test_path, code)
+            result = sandbox.run_tests(Path(tmp) / "wt", lang, test_path, code, framework=framework)
             return result.status, result.output[-1500:], sandbox.test_outcomes(result.output)
         finally:
             subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", tmp + "/wt"], capture_output=True)

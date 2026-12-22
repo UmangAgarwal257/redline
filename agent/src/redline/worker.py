@@ -432,7 +432,7 @@ class _Run:
         result = None
         if sandbox.enabled():
             self.co.materialize(self.head)
-            result = sandbox.run_tests(self.co.workdir, lang, tests.path, tests.code)
+            result = sandbox.run_tests(self.co.workdir, lang, tests.path, tests.code, framework=framework)
         self.w._reply(self.gh, self.job, testgen.render(tests, lang, result))
         return f"test: {tests.path} ({result.status if result else 'not run'})"
 
