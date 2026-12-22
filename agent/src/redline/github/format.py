@@ -33,6 +33,10 @@ def review_summary(result: ReviewResult) -> str:
     stats = f"{result.model} · {result.latency_s:.0f}s"
     if result.dropped:
         stats += f" · {len(result.dropped)} weaker finding{'s' if len(result.dropped) != 1 else ''} filtered out"
+    if result.skipped_files:
+        n = len(result.skipped_files)
+        head += f"\n\nThis PR is very large, so the {n} lowest-priority file{'s were' if n != 1 else ' was'} not reviewed: "
+        head += ", ".join(f"`{p}`" for p in result.skipped_files[:10]) + (", ..." if n > 10 else "")
     return f"{head}\n\n<sub>{stats}</sub>"
 
 

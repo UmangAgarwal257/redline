@@ -44,7 +44,7 @@ def test_batching_splits_by_size(make_repo):
     repo, base, head = make_repo({"a.py": "a = 1\n", "b.py": "b = 1\n"}, {"a.py": "a = 2\n", "b.py": "b = 2\n"})
     files = load_diff(repo, base, head)
     assert len(batch_files(files)) == 1
-    assert len(batch_files(files, max_chars=10)) == 2
+    assert len(batch_files(files, max_chars=60)) == 2  # each file fits alone, not together
 
 
 def test_review_end_to_end_with_mock_model(make_repo, tmp_path):
@@ -78,3 +78,40 @@ def test_claude_models_are_not_asked_to_write_out_their_reasoning(make_repo):
         assert "analysis" not in PlainReviewOutput.model_json_schema()["properties"]
     messages, output = review_messages("gemini/gemini-3.5-flash-lite", files, None)
     assert output is ReviewOutput and "write your working in the `analysis` field" in messages[0]["content"]
+
+
+def test_large_prs_review_important_files_first_and_split_huge_ones(make_repo):
+    from redline.core.review import batch_files
+
+    big = "".join(f"def f{i}(x):\n    return x + {i}\n\n\n" for i in range(400))
+    repo, base, head = make_repo(
+        {"docs/guide.md": "a\n", "tests/test_core.py": "x = 1\n", "core.py": "y = 1\n", "big.py": "z = 0\n"},
+        {
+            "docs/guide.md": "b\n",
+            "tests/test_core.py": "x = 2\n",
+            "core.py": "y = 2\n",
+            "big.py": big,
+        },
+    )
+    files = load_diff(repo, base, head)
+    order = [f.path for batch in batch_files(files, max_chars=6000) for f in batch]
+    assert order[0] == "big.py"  # most-changed source first
+    assert order.index("core.py") < order.index("tests/test_core.py") < order.index("docs/guide.md")
+    assert order.count("big.py") > 1  # the huge file was split into pieces
+    assert all(sum(len(f.render()) for f in b) <= 6000 or len(b) == 1 for b in batch_files(files, max_chars=6000))
+
+
+def test_review_cap_names_skipped_files(make_repo, monkeypatch, tmp_path):
+    import json
+
+    from redline.core import engine
+    from redline.github.format import review_summary
+
+    monkeypatch.setattr(engine, "MAX_REQUESTS_PER_REVIEW", 1)
+    monkeypatch.setattr(engine, "batch_files", lambda files: [[f] for f in files])
+    repo, base, head = make_repo({"a.py": "a = 1\n", "b.py": "b = 1\n"}, {"a.py": "a = 2\n", "b.py": "b = 2\n"})
+    files = load_diff(repo, base, head)
+    llm = LLM("openai/gpt-4o-mini", cache=False, extra={"mock_response": json.dumps({"comments": []})})
+    result = review_files(files, ReviewConfig(model=llm.model), llm)
+    assert result.calls == 1 and result.skipped_files == ["b.py"]
+    assert "1 lowest-priority file was not reviewed: `b.py`" in review_summary(result)

@@ -9,7 +9,7 @@ from redline.core.critique import apply_limits, verify
 from redline.core.diff import FileDiff, load_diff
 from redline.core.llm import LLM
 from redline.core.models import ReviewResult
-from redline.core.review import batch_files, build_user_prompt, review_batch, validate_locations
+from redline.core.review import MAX_REQUESTS_PER_REVIEW, batch_files, build_user_prompt, review_batch, validate_locations
 
 
 @dataclass
@@ -46,7 +46,12 @@ def review_files(
     result = ReviewResult(model=config.model)
     candidates = []
 
-    for batch in batch_files(files):
+    batches = batch_files(files)
+    if len(batches) > MAX_REQUESTS_PER_REVIEW:
+        reviewed = {f.path for b in batches[:MAX_REQUESTS_PER_REVIEW] for f in b}
+        result.skipped_files = sorted({f.path for b in batches[MAX_REQUESTS_PER_REVIEW:] for f in b} - reviewed)
+        batches = batches[:MAX_REQUESTS_PER_REVIEW]
+    for batch in batches:
         context = gather_context(repo, head, batch) if config.use_context and repo and head else None
         raw = review_batch(llm, batch, context, config.extra_instructions)
         kept, dropped = validate_locations(raw, batch)

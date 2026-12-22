@@ -55,6 +55,7 @@ class ReviewResult(BaseModel):
     comments: list[ReviewComment] = Field(default_factory=list)
     dropped: list[DroppedComment] = Field(default_factory=list)
     model: str
+    skipped_files: list[str] = Field(default_factory=list)  # left out of a very large PR
     calls: int = 0
     cached_calls: int = 0
     cost_usd: float = 0.0
