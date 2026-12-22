@@ -120,14 +120,16 @@ def describe_eval(per_lang: int = 5, model: str = DEFAULT_MODEL) -> None:
 
 
 @app.command("improve")
-def improve_eval(per_lang: int = 5, model: str = DEFAULT_MODEL) -> None:
+def improve_eval(per_lang: int = 5, model: str = DEFAULT_MODEL, docs: bool = False) -> None:
+    """Every posted suggestion must still parse once applied. With --docs, checks /docs instead,
+    which must also leave the original code lines unchanged."""
     load_dotenv(find_dotenv(usecwd=True))
     llm = LLM(model, rpm=6)
     rows = []
     for case in _sample(per_lang, {"clean"}):
         repo, head, files, pr = _pr(case)
         try:
-            suggestions = improve.run(llm, pr)
+            suggestions = improve.run(llm, pr, docs=docs)
         except LLMError as exc:
             rows.append({"case": case.id, "lang": case.lang, "error": str(exc)[:120]})
             continue
@@ -144,7 +146,17 @@ def improve_eval(per_lang: int = 5, model: str = DEFAULT_MODEL) -> None:
                     compile(applied, case.path, "exec")
                 except SyntaxError:
                     valid = False
-            rows.append({"case": case.id, "lang": case.lang, "category": s.category, "title": s.title, "valid": valid})
+            original = [line.rstrip() for line in lines[start : s.line]]
+            keeps_code = all(o in [x.rstrip() for x in fix.splitlines()] for o in original if o.strip())
+            rows.append(
+                {
+                    "case": case.id,
+                    "lang": case.lang,
+                    "category": s.category,
+                    "title": s.title,
+                    "valid": valid and (keeps_code or not docs),
+                }
+            )
         if not suggestions:
             rows.append({"case": case.id, "lang": case.lang, "category": None, "valid": None})
     sugg = [r for r in rows if r.get("valid") is not None]
@@ -154,14 +166,14 @@ def improve_eval(per_lang: int = 5, model: str = DEFAULT_MODEL) -> None:
         by["all"].append(r)
     cases = len({r["case"] for r in rows if "error" not in r})
     _table(
-        f"/improve · {model} · {cases} clean PRs",
+        f"/{'docs' if docs else 'improve'} · {model} · {cases} clean PRs",
         ["Language", "Suggestions", "Still parses after applying"],
         [
             [k, str(len(v)), f"{sum(r['valid'] for r in v) / len(v):.0%}"]
             for k, v in sorted(by.items(), key=lambda kv: (kv[0] == "all", kv[0]))
         ],
     )
-    _save("improve", rows, {"model": model, "cases": cases, "suggestions": len(sugg)})
+    _save("docs" if docs else "improve", rows, {"model": model, "cases": cases, "suggestions": len(sugg)})
 
 
 @app.command("test")
