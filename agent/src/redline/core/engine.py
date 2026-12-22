@@ -17,7 +17,8 @@ class ReviewConfig:
     model: str
     api_key: str | None = None
     use_context: bool = True
-    use_critique: bool = True
+    # Off by default: on the dev split it cost recall for a weak model and changed nothing for a strong one.
+    use_critique: bool = False
     min_confidence: float = 0.6
     max_comments: int = 5
     # Extra options for the model call, e.g. api_base for a self-hosted or proxied endpoint.

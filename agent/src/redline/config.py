@@ -9,6 +9,7 @@ Example:
     auto = true                 # review every PR automatically
     min_confidence = 0.6
     max_comments = 5
+    critique = false            # second pass that re-checks each comment (helps weak models a little)
     ignore = ["docs/**", "*.lock"]
     extra_instructions = "We use integer cents for all money values."
 
@@ -34,6 +35,7 @@ class ReviewSettings(ToolSettings):
     auto: bool = True
     min_confidence: float = 0.6
     max_comments: int = 5
+    critique: bool = False  # a second pass that re-checks comments; opt in for weaker models
 
 
 @dataclass
@@ -65,6 +67,7 @@ def parse_config(text: str | None) -> RepoConfig:
         ("auto", bool, cfg.review),
         ("min_confidence", float, cfg.review),
         ("max_comments", int, cfg.review),
+        ("critique", bool, cfg.review),
     ):
         if key in review:
             try:

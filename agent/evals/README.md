@@ -66,6 +66,8 @@ done
 
 ## Known limitations
 
+- Planted "swapped arguments" bugs can be type errors in typed languages (the planter checks syntax,
+  not types), so some would never pass a compiler or CI.
 - The feature-PR filter is a keyword rule and misses some (e.g. titles with "expose" or "adding");
   it was not changed after seeing results.
 - Real-bug benchmarks are public, so models may have seen these fixes in training. Planted bugs are new.

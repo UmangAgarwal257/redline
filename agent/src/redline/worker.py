@@ -315,7 +315,7 @@ class _Run:
             api_key=self.base_config.api_key,
             llm_kwargs=self.base_config.llm_kwargs,
             use_context=self.base_config.use_context,
-            use_critique=self.base_config.use_critique,
+            use_critique=self.cfg.review.critique,
             min_confidence=self.cfg.review.min_confidence,
             max_comments=self.cfg.review.max_comments,
             extra_instructions=self.cfg.extra_instructions,

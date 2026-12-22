@@ -31,7 +31,7 @@ def review_cmd(
     head: str = typer.Option("HEAD", help="Branch or commit with the changes."),
     model: str = typer.Option(None, help="LiteLLM model id, e.g. gemini/gemini-3.5-flash-lite. Defaults to $REDLINE_MODEL."),
     context: bool = typer.Option(True, help="Pull in related code from the repo."),
-    critique: bool = typer.Option(True, help="Run the second pass that drops weak comments."),
+    critique: bool = typer.Option(False, help="Run the second pass that drops weak comments. Off by default."),
     min_confidence: float = typer.Option(0.6, help="Drop comments less confident than this."),
     max_comments: int = typer.Option(5, help="Post at most this many comments."),
     as_json: bool = typer.Option(False, "--json", help="Print the raw result as JSON."),

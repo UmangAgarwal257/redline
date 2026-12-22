@@ -153,3 +153,8 @@ def test_feature_prs_are_not_real_bug_cases():
     assert looks_like_feature("Add `mark_unchanged` method to `watch::Receiver`")
     assert not looks_like_feature("Fix: support for empty headers crashes the parser")
     assert not looks_like_feature("requests.get is ALWAYS sending content length")
+
+
+def test_critique_is_off_by_default_and_can_be_enabled():
+    assert parse_config(None).review.critique is False
+    assert parse_config("[review]\ncritique = true\n").review.critique is True

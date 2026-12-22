@@ -71,7 +71,7 @@ def test_engine_runs_review_then_critique(make_repo, tmp_path):
     repo, base, head = make_repo({"stats.py": BASE}, {"stats.py": HEAD})
     files = load_diff(repo, base, head)
     llm = mock_llm(tmp_path, {"comments": [comment().model_dump()], "verdicts": []})
-    result = review_files(files, ReviewConfig(model=llm.model), llm, repo=repo, head=head)
+    result = review_files(files, ReviewConfig(model=llm.model, use_critique=True), llm, repo=repo, head=head)
     assert result.calls == 2
     assert [(c.path, c.line) for c in result.comments] == [("stats.py", 3)]
 
