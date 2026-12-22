@@ -424,7 +424,11 @@ class _Run:
             example = "\n".join((self.co.read(self.head, example_path) or "").splitlines()[:80])
         pr = self.pr_context([target])
         tests = testgen.run(self.llm, pr, lang, framework, example)
-        tests.path = testgen.safe_path(tests.path, testgen.default_path(target.path, lang))
+        tests.path = testgen.safe_path(
+            tests.path,
+            testgen.default_path(target.path, lang),
+            exists=lambda path: self.co.read(self.head, path) is not None,
+        )
         result = None
         if sandbox.enabled():
             self.co.materialize(self.head)

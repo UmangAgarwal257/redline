@@ -92,10 +92,16 @@ def _strip_fences(code: str) -> str:
     return m.group(1) if m else code
 
 
-def safe_path(path: str, fallback: str) -> str:
-    """Never let a generated path escape the repo or overwrite non-test files."""
+def safe_path(path: str, fallback: str, exists=lambda _: False) -> str:
+    """Never let a generated path escape the repo or overwrite any existing file.
+
+    `exists(path)` says whether the repo already has that file; if so the tests go to
+    `fallback` (a `_redline` name) instead of replacing the project's own tests.
+    """
     p = PurePosixPath(path.strip().lstrip("/"))
     if not path.strip() or ".." in p.parts or not re.search(r"(test|spec)", p.name, re.IGNORECASE):
+        return fallback
+    if exists(str(p)):
         return fallback
     return str(p)
 

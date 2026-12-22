@@ -97,3 +97,11 @@ def test_sandbox_disabled_by_default(monkeypatch):
     monkeypatch.delenv("REDLINE_SANDBOX", raising=False)
     assert not sandbox.enabled()
     assert os.environ.get("REDLINE_SANDBOX") is None
+
+
+def test_never_overwrites_an_existing_file():
+    existing = {"tests/test_utils.py"}
+    assert testgen.safe_path("tests/test_utils.py", "tests/test_utils_redline.py", exists=existing.__contains__) == (
+        "tests/test_utils_redline.py"
+    )
+    assert testgen.safe_path("tests/test_new.py", "x", exists=existing.__contains__) == "tests/test_new.py"

@@ -186,7 +186,9 @@ def test_eval(lang: str = "python", count: int = 10, model: str = DEFAULT_MODEL)
         except LLMError as exc:
             rows.append({"case": case.id, "error": str(exc)[:120]})
             continue
-        path = testgen.safe_path(t.path, testgen.default_path(case.path, lang))
+        path = testgen.safe_path(
+            t.path, testgen.default_path(case.path, lang), exists=lambda p, r=repo, h=head_ok: _read(r, h, p) is not None
+        )
         on_correct = _run_at(repo, head_ok, lang, path, t.code)
         on_buggy = _run_at(repo, head_bug, lang, path, t.code)
         rows.append(
@@ -211,7 +213,7 @@ def test_eval(lang: str = "python", count: int = 10, model: str = DEFAULT_MODEL)
             ["...and fail on the planted bug (catch it)", f"{useful}/{len(ok)}"],
         ],
     )
-    _save(f"test-{lang}", rows, {"model": model, "cases": len(ok), "pass_on_correct": passes, "catch_bug": useful})
+    _save(f"test-{lang}-{model.replace('/', '_')}", rows, {"model": model, "cases": len(ok), "pass_on_correct": passes, "catch_bug": useful})
 
 
 def _read(repo: Path, ref: str, path: str) -> str | None:
@@ -219,11 +221,12 @@ def _read(repo: Path, ref: str, path: str) -> str | None:
     return r.stdout if r.returncode == 0 else None
 
 
-def _run_at(repo: Path, ref: str, lang: str, test_path: str, code: str) -> str:
+def _run_at(repo: Path, ref: str, lang: str, test_path: str, code: str) -> tuple[str, str]:
     with tempfile.TemporaryDirectory(prefix="redline-test-") as tmp:
         subprocess.run(["git", "-C", str(repo), "worktree", "add", "-q", "--detach", tmp + "/wt", ref], check=True)
         try:
-            return sandbox.run_tests(Path(tmp) / "wt", lang, test_path, code).status
+            result = sandbox.run_tests(Path(tmp) / "wt", lang, test_path, code)
+            return result.status, result.output[-1500:]
         finally:
             subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", tmp + "/wt"], capture_output=True)
 
