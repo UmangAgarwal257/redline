@@ -23,8 +23,8 @@ app = typer.Typer(add_completion=False)
 
 @app.command()
 def show() -> None:
-    """Print every disputed judgement from the most recent results file."""
-    files = sorted(RESULTS_DIR.glob("*.json"))
+    """Print every disputed judgement from the most recent review run (files named <date>-...json)."""
+    files = sorted(RESULTS_DIR.glob("[0-9]*.json"))
     if not files:
         console.print("No results yet.")
         raise typer.Exit()

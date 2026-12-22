@@ -303,7 +303,7 @@ def print_misses(results: list[CaseResult], variants: list[str]) -> None:
 @app.command()
 def rescore(results_file: Path = typer.Argument(None, help="Defaults to the latest results file.")) -> None:
     """Re-apply labels.jsonl to saved results, without calling any model."""
-    path = results_file or sorted(RESULTS_DIR.glob("*.json"))[-1]
+    path = results_file or sorted(RESULTS_DIR.glob("[0-9]*.json"))[-1]
     data = json.loads(path.read_text())
     labels = load_labels()
     results = []
