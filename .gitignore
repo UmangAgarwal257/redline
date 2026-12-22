@@ -27,3 +27,4 @@ agent/evals/workspace/
 
 # Downloaded benchmark data (re-downloadable)
 agent/evals/sources/
+agent/evals/logs/
