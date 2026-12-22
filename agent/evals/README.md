@@ -45,7 +45,8 @@ Multi-SWE-bench, and clean PRs), default pipeline:
 | GPT-6 Luna (through the Codex CLI) | 72% | 90% |
 | Gemini 3.5 Flash Lite (free tier) | 40% | 92% |
 
-Context retrieval (no model needed): the function around the bug and the definitions it calls are shown
+Context retrieval makes comments more accurate: about +4 points of correct comments with both models,
+measured with and without it on the same cases. Context retrieval (no model needed): the function around the bug and the definitions it calls are shown
 to the reviewer in 100% of measured cases, in all six languages. Generated tests (`/test`) catch 6 of 10
 planted bugs when run in the sandbox.
 
@@ -81,6 +82,8 @@ done
 
 ## Known limitations
 
+- Some planted bugs are equivalent mutants (e.g. `key[0]` vs `key[1]` on a doubled-letter key), which
+  change nothing and can't be caught.
 - Planted "swapped arguments" bugs can be type errors in typed languages (the planter checks syntax,
   not types), so some would never pass a compiler or CI.
 - The feature-PR filter is a keyword rule and misses some (e.g. titles with "expose" or "adding");
