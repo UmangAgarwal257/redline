@@ -144,3 +144,12 @@ def test_improve_skips_lines_the_bug_review_owns(make_repo):
     }
     llm = LLM("openai/gpt-4o-mini", cache=False, extra={"mock_response": json.dumps(canned)})
     assert [s.title for s in improve.run(llm, pr, taken={("stats.py", 3)})] == ["fresh"]
+
+
+def test_feature_prs_are_not_real_bug_cases():
+    from redline.evals.realbugs import looks_like_feature
+
+    assert looks_like_feature("support snapshot versioning")
+    assert looks_like_feature("Add `mark_unchanged` method to `watch::Receiver`")
+    assert not looks_like_feature("Fix: support for empty headers crashes the parser")
+    assert not looks_like_feature("requests.get is ALWAYS sending content length")

@@ -13,6 +13,7 @@ Download the source files first (see agent/evals/README.md).
 
 import json
 import random
+import re
 import subprocess
 from collections import defaultdict
 
@@ -60,6 +61,21 @@ MULTI_FILES = {
         "rayon-rs__rayon",
     ],
 }
+
+# Benchmarks also contain feature PRs. Reversed, those just remove a feature, which no reviewer
+# could call a bug from the code alone. Rule (fixed before looking at results): drop a case if
+# its title reads as a feature and has no bug word. It's a heuristic and imperfect both ways.
+BUG_WORDS = re.compile(
+    r"\b(fix(es|ed)?|bug|crash(es)?|error|exception|incorrect(ly)?|wrong|fail(s|ing|ure)?|broken|regression|"
+    r"not work(ing)?|doesn'?t|does not|don'?t|cannot|can'?t|panic|leak|invalid|nan|infinite)\b",
+    re.IGNORECASE,
+)
+FEATURE_WORDS = re.compile(r"\b(support|add(s|ed)?|implement|allow|feature|introduce|enable)\b", re.IGNORECASE)
+
+
+def looks_like_feature(title: str) -> bool:
+    return bool(FEATURE_WORDS.search(title)) and not BUG_WORDS.search(title)
+
 
 console = Console()
 app = typer.Typer(add_completion=False)
@@ -143,6 +159,8 @@ def reviewable(patch: str, lang: str) -> tuple[str, list[int]] | None:
 def build_real_cases(lang: str, count: int, seed: int = 7) -> list[Case]:
     by_repo: dict[str, list[tuple[dict, str, list[int]]]] = defaultdict(list)
     for r in load_records(lang):
+        if looks_like_feature(r["title"]):
+            continue
         if (found := reviewable(r["patch"], lang)) is not None:
             by_repo[r["repo"]].append((r, *found))
     console.print("  candidates: " + ", ".join(f"{repo} {len(v)}" for repo, v in sorted(by_repo.items())))
