@@ -66,6 +66,8 @@ done
 
 ## Known limitations
 
+- The feature-PR filter is a keyword rule and misses some (e.g. titles with "expose" or "adding");
+  it was not changed after seeing results.
 - Real-bug benchmarks are public, so models may have seen these fixes in training. Planted bugs are new.
 - A PR that undoes one fix is smaller and more focused than a typical PR, so it's easier than real life.
 - Planted bugs are single-token or single-line changes; real bugs are more varied.
