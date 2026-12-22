@@ -42,8 +42,12 @@ Multi-SWE-bench, and clean PRs), default pipeline:
 
 | Model | Real bugs caught | Comments correct |
 |---|---|---|
+| Claude Opus 5.6 (through Claude Code)* | 88% | 96% |
 | GPT-6 Luna (through the Codex CLI) | 72% | 90% |
 | Gemini 3.5 Flash Lite (free tier) | 40% | 92% |
+
+\* Real bugs and clean PRs only (40 cases), answered in one Claude Code session rather than one request at
+a time, so not strictly like-for-like.
 
 Context retrieval makes comments more accurate: about +4 points of correct comments with both models,
 measured with and without it on the same cases. Context retrieval (no model needed): the function around the bug and the definitions it calls are shown
