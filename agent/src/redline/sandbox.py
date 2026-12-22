@@ -32,7 +32,7 @@ def test_command(lang: str, test_path: str) -> str:
         return (
             "pip install -q pytest >/dev/null 2>&1; "
             "(pip install -q -e . >/dev/null 2>&1 || pip install -q . >/dev/null 2>&1 || true); "
-            f"python -m pytest -q -p no:cacheprovider {test_path}"
+            f"python -m pytest -q -rA -p no:cacheprovider {test_path}"
         )
     if lang in ("javascript", "typescript"):
         return (
@@ -52,6 +52,16 @@ def test_command(lang: str, test_path: str) -> str:
 class RunResult:
     status: str  # passed | failed | timeout | error
     output: str = ""
+
+
+def test_outcomes(output: str) -> dict[str, str]:
+    """Per-test results from pytest's -rA summary: {test id: "passed" | "failed" | "error"}."""
+    out = {}
+    for line in output.splitlines():
+        parts = line.split(" ", 2)
+        if len(parts) >= 2 and parts[0] in ("PASSED", "FAILED", "ERROR"):
+            out[parts[1]] = parts[0].lower()
+    return out
 
 
 def enabled() -> bool:

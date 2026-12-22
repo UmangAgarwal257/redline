@@ -105,3 +105,10 @@ def test_never_overwrites_an_existing_file():
         "tests/test_utils_redline.py"
     )
     assert testgen.safe_path("tests/test_new.py", "x", exists=existing.__contains__) == "tests/test_new.py"
+
+
+def test_per_test_outcomes_from_pytest_summary():
+    from redline.sandbox import test_outcomes
+
+    out = "...F\nPASSED tests/t.py::test_a\nFAILED tests/t.py::test_b - assert 1 == 2\nERROR tests/t.py::test_c\n"
+    assert test_outcomes(out) == {"tests/t.py::test_a": "passed", "tests/t.py::test_b": "failed", "tests/t.py::test_c": "error"}

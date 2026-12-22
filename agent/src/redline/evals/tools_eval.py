@@ -189,31 +189,46 @@ def test_eval(lang: str = "python", count: int = 10, model: str = DEFAULT_MODEL)
         path = testgen.safe_path(
             t.path, testgen.default_path(case.path, lang), exists=lambda p, r=repo, h=head_ok: _read(r, h, p) is not None
         )
-        on_correct = _run_at(repo, head_ok, lang, path, t.code)
-        on_buggy = _run_at(repo, head_bug, lang, path, t.code)
+        on_correct, out_correct, per_ok = _run_at(repo, head_ok, lang, path, t.code)
+        on_buggy, _, per_bug = _run_at(repo, head_bug, lang, path, t.code)
+        valid = [name for name, st in per_ok.items() if st == "passed"]  # tests right about the correct code
+        catching = [name for name in valid if per_bug.get(name) in ("failed", "error")]
         rows.append(
             {
                 "case": case.id,
                 "operator": case.operator,
+                "path": path,
+                "output_on_correct": out_correct,
+                "tests": len(per_ok),
+                "valid_tests": len(valid),
+                "catching_tests": len(catching),
                 "on_correct": on_correct,
                 "on_buggy": on_buggy,
-                "useful": on_correct == "passed" and on_buggy == "failed",
+                "useful": bool(catching),
             }
         )
         console.print(f"  {case.id}: correct={on_correct} buggy={on_buggy}")
     ok = [r for r in rows if "error" not in r]
     passes = sum(r["on_correct"] == "passed" for r in ok)
     useful = sum(r["useful"] for r in ok)
+    tests = sum(r["tests"] for r in ok)
+    valid = sum(r["valid_tests"] for r in ok)
     _table(
         f"/test · {model} · {lang}",
         ["Metric", "Value"],
         [
             ["Cases", str(len(ok))],
-            ["Tests pass on the correct code", f"{passes}/{len(ok)}"],
-            ["...and fail on the planted bug (catch it)", f"{useful}/{len(ok)}"],
+            ["Tests written", str(tests)],
+            ["Tests that pass on the correct code", f"{valid}/{tests} ({valid / tests:.0%})" if tests else "–"],
+            ["Whole file passes on the correct code", f"{passes}/{len(ok)}"],
+            ["Catches the planted bug (a valid test fails on it)", f"{useful}/{len(ok)}"],
         ],
     )
-    _save(f"test-{lang}-{model.replace('/', '_')}", rows, {"model": model, "cases": len(ok), "pass_on_correct": passes, "catch_bug": useful})
+    _save(
+        f"test-{lang}-{model.replace('/', '_')}",
+        rows,
+        {"model": model, "cases": len(ok), "pass_on_correct": passes, "catch_bug": useful},
+    )
 
 
 def _read(repo: Path, ref: str, path: str) -> str | None:
@@ -221,12 +236,12 @@ def _read(repo: Path, ref: str, path: str) -> str | None:
     return r.stdout if r.returncode == 0 else None
 
 
-def _run_at(repo: Path, ref: str, lang: str, test_path: str, code: str) -> tuple[str, str]:
+def _run_at(repo: Path, ref: str, lang: str, test_path: str, code: str) -> tuple[str, str, dict]:
     with tempfile.TemporaryDirectory(prefix="redline-test-") as tmp:
         subprocess.run(["git", "-C", str(repo), "worktree", "add", "-q", "--detach", tmp + "/wt", ref], check=True)
         try:
             result = sandbox.run_tests(Path(tmp) / "wt", lang, test_path, code)
-            return result.status, result.output[-1500:]
+            return result.status, result.output[-1500:], sandbox.test_outcomes(result.output)
         finally:
             subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", tmp + "/wt"], capture_output=True)
 
