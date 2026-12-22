@@ -13,6 +13,7 @@ from pathlib import PurePosixPath
 from pydantic import BaseModel, Field
 
 from redline.core.llm import LLM
+from redline.sandbox import test_outcomes
 from redline.tools import PRContext
 
 PROMPT = """You write unit tests for the code a pull request adds or changes.
@@ -115,6 +116,15 @@ def render(t: TestFile, lang: str, result=None) -> str:
         status = "✅ Ran in a sandbox: all tests passed."
     elif result.status == "failed":
         status = "❌ Ran in a sandbox: some tests failed. Either the code or a test is wrong; check before committing."
+        outcomes = test_outcomes(result.output)
+        if outcomes:
+            failing = [name.split("::")[-1] for name, st in outcomes.items() if st != "passed"]
+            passed = len(outcomes) - len(failing)
+            status = (
+                f"❌ Ran in a sandbox: **{passed} passed, {len(failing)} failed** "
+                f"({', '.join(f'`{n}`' for n in failing[:5])}{', ...' if len(failing) > 5 else ''}). "
+                "Either the code or the test is wrong; generated tests are wrong about 1 time in 10, so check before committing."
+            )
     else:
         status = f"⚠️ Couldn't run the tests in the sandbox ({result.status})."
     out = f"**Redline wrote tests for {covers}.** Suggested file: `{t.path}`\n\n{status}\n\n"

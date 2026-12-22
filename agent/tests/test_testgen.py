@@ -54,6 +54,9 @@ def test_render_reports_the_run():
     assert "all tests passed" in testgen.render(t, "python", RunResult("passed"))
     failed = testgen.render(t, "python", RunResult("failed", "E   assert 3 == 4"))
     assert "some tests failed" in failed and "assert 3 == 4" in failed
+    summary = "PASSED tests/test_a.py::test_ok\nFAILED tests/test_a.py::test_total - assert 3 == 4\n"
+    detailed = testgen.render(t, "python", RunResult("failed", summary))
+    assert "**1 passed, 1 failed** (`test_total`)" in detailed
     assert "```python\ndef test_a():" in failed
 
 
