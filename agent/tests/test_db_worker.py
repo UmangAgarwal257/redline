@@ -139,6 +139,9 @@ CANNED = {
     "suggestions": [],
     "section": "Fixed",
     "entries": ["Totals no longer crash on the last item"],
+    "path": "tests/test_stats.py",
+    "code": "from stats import total\n\n\ndef test_total():\n    assert total([1, 2]) == 3\n",
+    "covers": ["total"],
 }
 
 
@@ -341,3 +344,47 @@ def test_improve_command_skips_lines_with_bug_comments(conn, playground):
     make_worker(conn, fake, clone_base, {**CANNED, "suggestions": [suggestion]}).run_once()
     assert fake.posted("/reviews") == []
     assert fake.posted("/issues/1/comments")[0]["body"] == "Redline has no improvements for this PR."
+
+
+def test_test_command_posts_tests_marked_not_run(conn, playground, monkeypatch):
+    monkeypatch.delenv("REDLINE_SANDBOX", raising=False)
+    repo, clone_base, base_sha, head_sha, fake = playground
+    db.enqueue(
+        conn,
+        99,
+        "octo/app",
+        1,
+        "",
+        "",
+        kind="command",
+        dedupe_key="800",
+        payload={"command": "test", "args": "", "comment_id": 800, "source": "issue_comment"},
+    )
+    make_worker(conn, fake, clone_base).run_once()
+    [reply] = fake.posted("/issues/1/comments")
+    assert "Redline wrote tests for `total`" in reply["body"] and "Not run" in reply["body"]
+    assert "def test_total():" in reply["body"]
+    assert conn.execute("SELECT error FROM jobs").fetchone()["error"] == "test: tests/test_stats.py (not run)"
+
+
+def test_test_command_runs_tests_in_sandbox(conn, playground, monkeypatch, tmp_path):
+    script = tmp_path / "docker"
+    script.write_text("#!/bin/sh\nls /dev/null >/dev/null\necho '1 passed'\nexit 0\n")
+    script.chmod(0o755)
+    monkeypatch.setenv("REDLINE_DOCKER", str(script))
+    monkeypatch.setenv("REDLINE_SANDBOX", "docker")
+    repo, clone_base, base_sha, head_sha, fake = playground
+    db.enqueue(
+        conn,
+        99,
+        "octo/app",
+        1,
+        "",
+        "",
+        kind="command",
+        dedupe_key="801",
+        payload={"command": "test", "args": "", "comment_id": 801, "source": "issue_comment"},
+    )
+    make_worker(conn, fake, clone_base).run_once()
+    [reply] = fake.posted("/issues/1/comments")
+    assert "all tests passed" in reply["body"]

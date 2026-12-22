@@ -1,0 +1,98 @@
+"""Run generated tests in a throwaway Docker container.
+
+Tests come from a pull request plus a model, so they're untrusted code. They run
+in a fresh container per run, with CPU, memory and process limits and a time
+limit, against a copy of the checkout. Dependencies are installed inside the
+container, so it needs network access for that step.
+
+Enable with REDLINE_SANDBOX=docker. Without it, /test posts tests marked "not run".
+"""
+
+import os
+import shutil
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+
+IMAGES = {
+    "python": "python:3.12-slim",
+    "javascript": "node:22-slim",
+    "typescript": "node:22-slim",
+    "go": "golang:1.24",
+    "rust": "rust:1.85-slim",
+    "java": "maven:3.9-eclipse-temurin-21",
+}
+
+
+def test_command(lang: str, test_path: str) -> str:
+    """The shell command that installs what's needed and runs one test file."""
+    p = PurePosixPath(test_path)
+    if lang == "python":
+        return (
+            "pip install -q pytest >/dev/null 2>&1; "
+            "(pip install -q -e . >/dev/null 2>&1 || pip install -q . >/dev/null 2>&1 || true); "
+            f"python -m pytest -q -p no:cacheprovider {test_path}"
+        )
+    if lang in ("javascript", "typescript"):
+        return (
+            "(npm ci --silent --no-audit --no-fund || npm install --silent --no-audit --no-fund) >/dev/null 2>&1; "
+            f"(npx --yes vitest run {test_path} || npx --yes jest {test_path} || node --test {test_path})"
+        )
+    if lang == "go":
+        return f"go test ./{p.parent}/..."
+    if lang == "rust":
+        return f"cargo test --quiet --test {p.stem}"
+    if lang == "java":
+        return f"mvn -q -B -Dtest={p.stem} -Dsurefire.failIfNoSpecifiedTests=false test"
+    raise ValueError(f"no test command for {lang}")
+
+
+@dataclass
+class RunResult:
+    status: str  # passed | failed | timeout | error
+    output: str = ""
+
+
+def enabled() -> bool:
+    return os.environ.get("REDLINE_SANDBOX") == "docker" and shutil.which(os.environ.get("REDLINE_DOCKER", "docker")) is not None
+
+
+def run_tests(workdir: Path, lang: str, test_path: str, code: str, timeout: int = 600) -> RunResult:
+    """Write `code` to `test_path` inside a copy of `workdir` and run it in a container."""
+    docker = os.environ.get("REDLINE_DOCKER", "docker")
+    target = workdir / test_path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(code)
+    cmd = [
+        docker,
+        "run",
+        "--rm",
+        "--cpus",
+        "2",
+        "--memory",
+        "2g",
+        "--pids-limit",
+        "512",
+        "--security-opt",
+        "no-new-privileges",
+        "-v",
+        f"{workdir.resolve()}:/work",
+        "-w",
+        "/work",
+        IMAGES[lang],
+        "sh",
+        "-c",
+        test_command(lang, test_path),
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return RunResult("timeout", f"tests didn't finish within {timeout}s")
+    except OSError as exc:
+        return RunResult("error", str(exc))
+    output = (proc.stdout + proc.stderr)[-8000:]
+    if proc.returncode == 0:
+        return RunResult("passed", output)
+    if proc.returncode == 125:  # docker itself failed (image pull, daemon down)
+        return RunResult("error", output)
+    return RunResult("failed", output)

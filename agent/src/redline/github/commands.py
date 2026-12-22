@@ -9,6 +9,7 @@ COMMANDS = {
     "improve": "Suggest improvements that aren't bugs: readability, performance, idioms.",
     "docs": "Suggest docstrings and doc comments for changed functions.",
     "changelog": "Draft a CHANGELOG entry for this PR.",
+    "test": "Write unit tests for the changed code (and run them, if a sandbox is set up).",
     "help": "List the commands.",
 }
 

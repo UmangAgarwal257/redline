@@ -24,7 +24,7 @@ from pathlib import Path
 
 import httpx
 
-from redline import db
+from redline import db, sandbox
 from redline.config import RepoConfig, parse_config
 from redline.core.context import gather_context
 from redline.core.diff import load_diff, restrict_to_new_changes
@@ -35,7 +35,7 @@ from redline.github.auth import API, AppCredentials, InstallationTokens
 from redline.github.client import GitHubClient, GitHubError
 from redline.github.commands import help_text
 from redline.github.format import review_comments, review_summary, status_description
-from redline.tools import PRContext, ask, changelog, describe, improve
+from redline.tools import PRContext, ask, changelog, describe, improve, testgen
 
 log = logging.getLogger("redline.worker")
 
@@ -105,6 +105,40 @@ class Checkout:
     def read(self, ref: str, path: str) -> str | None:
         result = subprocess.run(["git", "-C", str(self.workdir), "show", f"{ref}:{path}"], capture_output=True, text=True)
         return result.stdout if result.returncode == 0 else None
+
+    def materialize(self, ref: str) -> None:
+        """Check out real files (only needed to run tests; everything else reads from git)."""
+        self.git("checkout", "-q", "--force", "--detach", ref)
+
+    def find_tests_for(self, ref: str, src_path: str) -> str | None:
+        """An existing test file that mentions the changed module, to use as a style example."""
+        stem = src_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+        result = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(self.workdir),
+                "grep",
+                "-l",
+                "-w",
+                "-I",
+                "-e",
+                stem,
+                ref,
+                "--",
+                "*test*",
+                "*Test*",
+                "*spec*",
+                "*__tests__*",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        for row in result.stdout.splitlines():
+            path = row.split(":", 1)[1]
+            if path != src_path:
+                return path
+        return None
 
 
 class Worker:
@@ -264,6 +298,8 @@ class _Run:
             return self.improve(docs=name == "docs")
         if name == "changelog":
             return self.changelog()
+        if name == "test":
+            return self.test()
         raise Skip(f"unknown command {name}")
 
     # ------------------------------------------------------------------ tools
@@ -373,6 +409,28 @@ class _Run:
         has_changelog = self.co.read(self.head, "CHANGELOG.md") is not None
         self.w._reply(self.gh, self.job, changelog.render(entry, self.job.pr_number, has_changelog))
         return f"changelog: {entry.section}"
+
+    def test(self) -> str:
+        coded = [f for f in self.files if f.language]
+        if not coded:
+            self.w._reply(self.gh, self.job, "Redline found no source files in a supported language to test.")
+            return "test: no supported files"
+        target = max(coded, key=lambda f: len(f.added_lines))  # the file the PR changes most
+        lang = target.language if target.language != "tsx" else "typescript"
+        framework = testgen.detect_framework(lang, lambda path: self.co.read(self.head, path))
+        example_path = self.co.find_tests_for(self.head, target.path)
+        example = None
+        if example_path:
+            example = "\n".join((self.co.read(self.head, example_path) or "").splitlines()[:80])
+        pr = self.pr_context([target])
+        tests = testgen.run(self.llm, pr, lang, framework, example)
+        tests.path = testgen.safe_path(tests.path, testgen.default_path(target.path, lang))
+        result = None
+        if sandbox.enabled():
+            self.co.materialize(self.head)
+            result = sandbox.run_tests(self.co.workdir, lang, tests.path, tests.code)
+        self.w._reply(self.gh, self.job, testgen.render(tests, lang, result))
+        return f"test: {tests.path} ({result.status if result else 'not run'})"
 
 
 def _describe(exc: Exception) -> str:
