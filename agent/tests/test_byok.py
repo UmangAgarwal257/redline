@@ -30,6 +30,17 @@ def test_key_bound_to_its_installation_and_secret():
         crypto.decrypt(tampered, 42, secret=SECRET)
 
 
+# Made by the dashboard (web/src/lib/secrets.ts): encryptKey("sk-test-node-vector", 4242) with this secret.
+FROM_DASHBOARD = "v1.vJWD7mItqdo2pAFK-nav62NgVm67r-bRwywZ-kXaULatUexD-Q6x6gIPHlE5PmY="
+VECTOR_SECRET = base64.b64encode(b"t" * 32).decode()
+
+
+def test_reads_a_key_the_dashboard_encrypted():
+    assert crypto.decrypt(FROM_DASHBOARD, 4242, secret=VECTOR_SECRET) == "sk-test-node-vector"
+    with pytest.raises(crypto.SecretError):
+        crypto.decrypt(FROM_DASHBOARD, 4243, secret=VECTOR_SECRET)
+
+
 def test_secret_must_be_set_and_valid(monkeypatch):
     monkeypatch.delenv("REDLINE_SECRET_KEY", raising=False)
     with pytest.raises(crypto.SecretError, match="openssl rand"):

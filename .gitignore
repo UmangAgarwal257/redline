@@ -31,3 +31,6 @@ agent/evals/logs/
 
 # Eval cases, labels and detailed results: kept private (own git repo)
 agent/evals/private/
+
+# Brand palette previews (generated)
+.brand-preview/
