@@ -30,6 +30,10 @@ def _reachable() -> bool:
         return False
 
 
+if os.environ.get("REDLINE_REQUIRE_DB") and not _reachable():
+    # CI sets this, so a broken database service fails the build instead of skipping the queue tests.
+    raise RuntimeError(f"REDLINE_REQUIRE_DB is set but {TEST_DB} is not reachable")
+
 pytestmark = pytest.mark.skipif(not _reachable(), reason="test Postgres not running (scripts/dev-db.sh start)")
 
 
