@@ -21,8 +21,8 @@ uv run --project agent python -m redline.evals.label show           # judge disa
 ```
 
 `--model manual/<name>` writes each request to `~/.redline-manual/<name>/requests/` and reads
-answers from `.../answers/`, so a person or an agent can act as the reviewer through the same
-pipeline. Run the command again after answering to continue (reviews, then critique).
+answers from `.../answers/`, so a person, another tool or another agent can act as the reviewer
+through the same pipeline. Run the command again after answering to continue (reviews, then critique).
 
 ## Context retrieval (no model needed)
 
@@ -61,8 +61,8 @@ Case files, judge tie-breaks and detailed per-language tables are kept in `priva
 
 ## Scoring
 
-A comment within 5 lines of the bug is judged by two models from different providers. Both must
-agree it describes the bug. Disagreements (or an unavailable judge) are tie-broken by hand, with a written
+A comment within 5 lines of the bug is checked by two judge models (by default Claude Sonnet 5.6 and
+Claude Haiku 5.5; set `REDLINE_JUDGES` to any two LiteLLM models). Both must agree it describes the bug. Disagreements (or an unavailable judge) are tie-broken by hand, with a written
 reason, and count as misses until then.
 
 ## Rebuilding the cases
