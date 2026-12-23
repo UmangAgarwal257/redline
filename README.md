@@ -1,5 +1,7 @@
 # Redline
 
+[![CI](https://github.com/UmangAgarwal257/redline/actions/workflows/ci.yml/badge.svg)](https://github.com/UmangAgarwal257/redline/actions/workflows/ci.yml)
+
 An AI pull request reviewer for GitHub that measures its own quality.
 
 Redline reads a PR, pulls in the surrounding code it needs, and leaves a few high-confidence inline
