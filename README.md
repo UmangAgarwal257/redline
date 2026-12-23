@@ -12,8 +12,8 @@ It works with Python, JavaScript, TypeScript, Go, Rust and Java, and with any AI
 
 ## What it looks like
 
-A real comment Redline left during testing, on the open-source Rust library
-[bytes](https://github.com/tokio-rs/bytes). The bug had gone unnoticed there:
+A real comment Redline wrote during testing, while reviewing code from the open-source Rust library
+[bytes](https://github.com/tokio-rs/bytes). The bug is still there, unreported:
 
 > 🟡 **Arguments to `panic_does_not_fit` are swapped**
 >
