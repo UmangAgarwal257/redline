@@ -75,7 +75,8 @@ How we measured, and where Redline still falls short: [How accurate is Redline?]
   default.
 - **You run it.** Redline runs on your own machine or server. Your code goes only to the AI provider you
   picked, under your own account.
-- **You control the cost.** Set a spending limit and Redline stops calling the model when it's reached.
+- **You control the cost.** Set a spending limit on your key and Redline stops calling the model when
+  it's reached.
 
 ## Get started
 

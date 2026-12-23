@@ -204,7 +204,8 @@ class LLM:
             mode = instructor.Mode.MD_JSON if is_claude(model) else instructor.Mode.JSON
         # max_retries=0 turns off the OpenAI client's own hidden retries; we retry in _call_with_retries.
         self.client = instructor.from_litellm(partial(litellm.completion, max_retries=0), mode=mode)
-        self.ledger = SpendLedger()
+        # The spending cap covers the server's own keys; an account's own key is that account's business.
+        self.ledger = SpendLedger() if api_key is None else None
         self.retries = retries
         self.timeout = timeout  # seconds per request; a hung provider must not stall an eval
         self.cache_only = cache_only  # evals: score what's cached, mark the rest pending
@@ -233,14 +234,15 @@ class LLM:
                 self.cache.set(key, obj.model_dump_json())
             return obj
 
-        self.ledger.check(self.model)
+        if self.ledger is not None:
+            self.ledger.check(self.model)
         started = time.perf_counter()
         obj, completion = self._call_with_retries(messages, response_model, temperature, max_retries)
         cost = _cost(completion)
         self.usage.calls += 1
         self.usage.latency_s += time.perf_counter() - started
         self.usage.cost_usd += cost
-        if cost:
+        if cost and self.ledger is not None:
             self.ledger.add(cost)
 
         if self.cache is not None:

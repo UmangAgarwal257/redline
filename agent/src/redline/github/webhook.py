@@ -33,6 +33,13 @@ class Task:
     dedupe_key: str = ""
 
 
+def uninstalled_installation(event: str, payload: dict) -> int | None:
+    """The installation id when the app was uninstalled, so its stored key can be deleted."""
+    if event == "installation" and payload.get("action") == "deleted":
+        return payload["installation"]["id"]
+    return None
+
+
 def parse_event(event: str, payload: dict) -> Task | None:
     """Return the task for this delivery, or None if Redline should ignore it."""
     if event == "pull_request":
@@ -43,9 +50,21 @@ def parse_event(event: str, payload: dict) -> Task | None:
 
 
 def _pull_request(payload: dict) -> Task | None:
+    pr = payload["pull_request"]
+    if payload.get("action") == "closed":
+        # Collect reactions and committed fixes on Redline's comments (no webhook exists for reactions).
+        return Task(
+            kind="feedback",
+            installation_id=payload["installation"]["id"],
+            repo=payload["repository"]["full_name"],
+            pr_number=pr["number"],
+            head_sha=pr["head"]["sha"],
+            base_sha=pr["base"]["sha"],
+            payload={"action": "closed", "merged": bool(pr.get("merged"))},
+            dedupe_key=str(pr.get("closed_at") or ""),  # closing again after a reopen collects again
+        )
     if payload.get("action") not in PR_ACTIONS:
         return None
-    pr = payload["pull_request"]
     if pr.get("draft") or pr.get("state") != "open":
         return None
     return Task(

@@ -34,7 +34,7 @@ Using a different provider? Set `REDLINE_MODEL` to `<provider>/<model>` and add 
 for example `REDLINE_MODEL=openai/<model>` with `OPENAI_API_KEY=...`. The full list is on
 [LiteLLM's provider page](https://docs.litellm.ai/docs/providers).
 
-Optionally, cap what Redline may spend:
+Optionally, cap what Redline may spend with this key:
 
 ```bash
 REDLINE_MAX_SPEND_USD=10

@@ -2056,6 +2056,7 @@ name = "redline"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "cryptography" },
     { name = "diskcache" },
     { name = "fastapi" },
     { name = "httpx" },
@@ -2087,6 +2088,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cryptography", specifier = ">=46" },
     { name = "diskcache", specifier = ">=5.6.4" },
     { name = "fastapi", specifier = ">=0.168.3" },
     { name = "httpx", specifier = ">=0.29.0" },

@@ -6,6 +6,11 @@ Two kinds of jobs:
   push only the new commits).
 - command: someone typed /review, /describe, /ask, /improve, /docs, /changelog
   or /help in a PR comment or an inline comment thread.
+- feedback: a PR closed. Records the reactions on Redline's comments and whether
+  its suggested fixes were committed (GitHub sends no webhook for reactions).
+
+Each job runs on its installation's own model and key when it has stored one
+(see installations.py), otherwise on the server's.
 
 Every job fetches just enough of the repo into a temp folder to diff the PR and
 read related code, then posts its results to GitHub. Run several workers for
@@ -24,13 +29,14 @@ from pathlib import Path
 
 import httpx
 
-from redline import db, sandbox
+from redline import crypto, db, installations, sandbox
 from redline.config import RepoConfig, parse_config
 from redline.core.context import gather_context
 from redline.core.diff import load_diff, restrict_to_new_changes
 from redline.core.engine import ReviewConfig, review_files
 from redline.core.llm import LLM, LLMError
 from redline.core.models import ReviewResult
+from redline.feedback import collect as collect_feedback
 from redline.github.auth import API, AppCredentials, InstallationTokens
 from redline.github.client import GitHubClient, GitHubError
 from redline.github.commands import help_text
@@ -185,7 +191,7 @@ class Worker:
         except Skip as exc:
             db.finish(self.conn, job.id, "skipped", str(exc))
             log.info("job %s skipped: %s", job.id, exc)
-        except (LLMError, GitHubError, subprocess.CalledProcessError, httpx.HTTPError) as exc:
+        except (LLMError, GitHubError, subprocess.CalledProcessError, httpx.HTTPError, crypto.SecretError) as exc:
             message = _describe(exc)
             state = db.fail(self.conn, job, message)
             log.warning("job %s failed (%s): %s", job.id, state, message)
@@ -197,6 +203,8 @@ class Worker:
 
     def process(self, job: db.Job) -> str:
         gh = self._gh(job)
+        if job.kind == "feedback":
+            return collect_feedback(self.conn, gh, job)
         pr = gh.get_pull(job.repo, job.pr_number)
         if pr.get("state") != "open":
             raise Skip("PR is closed")
@@ -210,6 +218,11 @@ class Worker:
         if command == "help":
             self._reply(gh, job, help_text())
             return "posted help"
+        try:
+            review_config = self.config(job)
+        except installations.NoModelConfigured as exc:
+            self._report_no_model(gh, job, head, str(exc))
+            raise Skip("no model configured for this installation") from exc
 
         with tempfile.TemporaryDirectory(prefix="redline-") as tmp:
             co = Checkout(Path(tmp), f"{self.clone_base}/{job.repo}.git", self.tokens(job.installation_id), job.pr_number)
@@ -219,7 +232,7 @@ class Worker:
             files = [f for f in load_diff(co.workdir, merge_base, head, base_is_merge_base=True) if not cfg.ignored(f.path)]
             if not files:
                 raise Skip("no reviewable changes")
-            run = _Run(self, gh, job, pr, head, co, cfg, files)
+            run = _Run(self, gh, job, pr, head, co, cfg, files, review_config)
 
             if job.kind == "pr_event":
                 return run.automatic(job.payload.get("action", ""))
@@ -244,6 +257,15 @@ class Worker:
         else:
             gh.comment(job.repo, job.pr_number, body)
 
+    def _report_no_model(self, gh: GitHubClient, job: db.Job, head: str, message: str) -> None:
+        try:
+            if job.kind == "pr_event":
+                gh.set_status(job.repo, head, "error", "No AI model set up for Redline on this account")
+            else:
+                self._reply(gh, job, f"⚠️ {message}")
+        except (GitHubError, httpx.HTTPError) as exc:
+            log.warning("job %s: could not report missing model: %s", job.id, exc)
+
     def _report_failure(self, job: db.Job, message: str) -> None:
         try:
             gh = self._gh(job)
@@ -258,9 +280,11 @@ class Worker:
 class _Run:
     """Everything one job needs once the PR is checked out."""
 
-    def __init__(self, w: Worker, gh: GitHubClient, job: db.Job, pr: dict, head: str, co: Checkout, cfg: RepoConfig, files):
+    def __init__(
+        self, w: Worker, gh: GitHubClient, job: db.Job, pr: dict, head: str, co: Checkout, cfg: RepoConfig, files, base_config
+    ):
         self.w, self.gh, self.job, self.pr, self.head, self.co, self.cfg, self.files = w, gh, job, pr, head, co, cfg, files
-        self.base_config = w.config(job)
+        self.base_config = base_config
         self.llm = LLM(self.base_config.model, api_key=self.base_config.api_key, extra=self.base_config.llm_kwargs)
         self._context: str | None = None
 
@@ -456,7 +480,6 @@ def main() -> None:
     conn = db.connect()
     db.init_schema(conn)
     tokens = InstallationTokens(AppCredentials.from_env())
-    model = os.environ.get("REDLINE_MODEL")
-    if not model:
-        raise RuntimeError("Set REDLINE_MODEL.")
-    Worker(conn, tokens.get, lambda job: ReviewConfig(model=model)).run_forever()
+    if not os.environ.get("REDLINE_MODEL"):
+        log.info("REDLINE_MODEL is not set: only accounts with their own key (redline keys set) get reviews")
+    Worker(conn, tokens.get, installations.config_resolver(conn)).run_forever()

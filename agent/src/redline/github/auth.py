@@ -43,6 +43,22 @@ def app_jwt(creds: AppCredentials, now: float | None = None) -> str:
     return jwt.encode(payload, creds.private_key, algorithm="RS256")
 
 
+def list_installations(creds: AppCredentials, transport: httpx.BaseTransport | None = None) -> list[dict]:
+    """Every account the app is installed on (first 100), as GitHub returns them."""
+    with httpx.Client(base_url=API, transport=transport, timeout=30) as http:
+        resp = http.get(
+            "/app/installations",
+            params={"per_page": 100},
+            headers={
+                "Authorization": f"Bearer {app_jwt(creds)}",
+                "Accept": "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2022-11-28",
+            },
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+
 class InstallationTokens:
     """Fetches and caches installation tokens."""
 

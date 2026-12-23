@@ -11,17 +11,25 @@ from collections.abc import Callable
 from fastapi import FastAPI, Header, HTTPException, Request
 
 from redline import db
-from redline.github.webhook import Task, parse_event, verify_signature
+from redline.github.webhook import Task, parse_event, uninstalled_installation, verify_signature
 
 
-def create_app(webhook_secret: str | None = None, enqueue: Callable[[Task], int | None] | None = None) -> FastAPI:
+def create_app(
+    webhook_secret: str | None = None,
+    enqueue: Callable[[Task], int | None] | None = None,
+    forget_installation: Callable[[int], object] | None = None,
+) -> FastAPI:
     secret = webhook_secret or os.environ.get("GITHUB_WEBHOOK_SECRET")
     if not secret:
         raise RuntimeError("Set GITHUB_WEBHOOK_SECRET.")
 
-    if enqueue is None:
+    if enqueue is None:  # production: the Postgres queue (tests pass their own callables)
         conn = db.connect()
         db.init_schema(conn)
+        if forget_installation is None:
+
+            def forget_installation(installation_id: int) -> bool:
+                return db.delete_installation(conn, installation_id)
 
         def enqueue(t: Task) -> int | None:
             return db.enqueue(
@@ -53,7 +61,13 @@ def create_app(webhook_secret: str | None = None, enqueue: Callable[[Task], int 
             raise HTTPException(status_code=401, detail="bad signature")
         if x_github_event == "ping":
             return {"ok": True, "pong": True}
-        task = parse_event(x_github_event, json.loads(body))
+        payload = json.loads(body)
+        uninstalled = uninstalled_installation(x_github_event, payload)
+        if uninstalled is not None:
+            if forget_installation is not None:
+                forget_installation(uninstalled)  # delete its stored API key right away
+            return {"ok": True, "forgot_installation": uninstalled}
+        task = parse_event(x_github_event, payload)
         if task is None:
             return {"ok": True, "queued": False}
         job_id = enqueue(task)

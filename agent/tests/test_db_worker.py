@@ -5,6 +5,7 @@ git repo served over file://, the GitHub API is a mock that records calls, and
 the model is LiteLLM's canned mock_response.
 """
 
+import base64
 import json
 import os
 import subprocess
@@ -13,7 +14,7 @@ import httpx
 import psycopg
 import pytest
 
-from redline import db
+from redline import db, installations
 from redline.core.engine import ReviewConfig
 from redline.worker import Worker
 from tests.test_diff import BASE, HEAD
@@ -40,7 +41,7 @@ pytestmark = pytest.mark.skipif(not _reachable(), reason="test Postgres not runn
 @pytest.fixture
 def conn():
     c = db.connect(TEST_DB)
-    c.execute("DROP TABLE IF EXISTS reviews, jobs")
+    c.execute("DROP TABLE IF EXISTS reviews, jobs, installations, comment_feedback")
     db.init_schema(c)
     yield c
     c.close()
@@ -98,6 +99,7 @@ class FakeGitHub:
         self.state = state
         self.body = body
         self.review_comments: list[dict] = []
+        self.files: dict[tuple[str, str], str] = {}  # (path, ref) -> text, for the contents API
         self.calls: list[tuple[str, str, dict | None]] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -118,6 +120,11 @@ class FakeGitHub:
         if path == "/repos/octo/app/pulls/1" and request.method == "PATCH":
             self.body = body["body"]
             return httpx.Response(200, json={})
+        if path.startswith("/repos/octo/app/contents/"):
+            text = self.files.get((path.removeprefix("/repos/octo/app/contents/"), request.url.params.get("ref")))
+            if text is None:
+                return httpx.Response(404, json={"message": "Not Found"})
+            return httpx.Response(200, json={"encoding": "base64", "content": base64.b64encode(text.encode()).decode()})
         if path == "/repos/octo/app/pulls/1/comments" and request.method == "GET":
             return httpx.Response(200, json=self.review_comments)
         if path.endswith("/reviews"):
@@ -404,3 +411,102 @@ def test_test_command_runs_tests_in_sandbox(conn, playground, monkeypatch, tmp_p
     make_worker(conn, fake, clone_base).run_once()
     [reply] = fake.posted("/issues/1/comments")
     assert "all tests passed" in reply["body"]
+
+
+# ------------------------------------------------------- bring your own key
+
+SECRET = base64.b64encode(b"s" * 32).decode()
+
+
+def test_installation_key_is_stored_encrypted_and_used(conn, monkeypatch):
+    monkeypatch.setenv("REDLINE_SECRET_KEY", SECRET)
+    installations.save(conn, 99, "octo", "anthropic/claude-sonnet-5-6", "sk-ant-user-key")
+    stored = conn.execute("SELECT * FROM installations").fetchone()
+    assert "sk-ant-user-key" not in json.dumps(stored, default=str)
+
+    resolve = installations.config_resolver(conn, fallback_model="openai/server-model")
+    job = db.Job(id=1, installation_id=99, repo="octo/app", pr_number=1, head_sha="h", base_sha="b", attempts=1)
+    config = resolve(job)
+    assert (config.model, config.api_key) == ("anthropic/claude-sonnet-5-6", "sk-ant-user-key")
+
+    other = resolve(db.Job(id=2, installation_id=7, repo="x/y", pr_number=1, head_sha="h", base_sha="b", attempts=1))
+    assert (other.model, other.api_key) == ("openai/server-model", None)  # no key of its own: the server's
+
+    assert db.delete_installation(conn, 99) and resolve(job).api_key is None
+
+
+def test_no_model_anywhere_tells_the_account(conn, playground):
+    repo, clone_base, base_sha, head_sha, fake = playground
+    resolve = installations.config_resolver(conn, fallback_model="")
+    worker = Worker(
+        conn,
+        lambda _id: "",
+        resolve,
+        api_base="https://api.github.test",
+        clone_base=clone_base,
+        transport=httpx.MockTransport(fake),
+    )
+    db.enqueue(conn, 99, "octo/app", 1, head_sha, base_sha, payload={"action": "opened"})
+    worker.run_once()
+    assert fake.posted("/reviews") == []
+    [status] = [b for b in fake.posted(head_sha) if b and "state" in b]
+    assert status["state"] == "error" and "No AI model" in status["description"]
+    assert conn.execute("SELECT status FROM jobs").fetchone()["status"] == "skipped"
+
+
+# ------------------------------------------------------------------ feedback
+
+
+def test_closed_pr_records_reactions_and_committed_fixes(conn, playground):
+    repo, clone_base, base_sha, head_sha, fake = playground
+    worker = make_worker(conn, fake, clone_base)
+    db.enqueue(conn, 99, "octo/app", 1, head_sha, base_sha, payload={"action": "opened"})
+    worker.run_once()  # posts review 555 with model openai/gpt-4o-mini
+
+    bot = {"login": "redline-app[bot]", "type": "Bot"}
+    fake.review_comments = [
+        {  # suggestion committed, two thumbs up
+            "id": 1,
+            "user": bot,
+            "path": "stats.py",
+            "original_line": 3,
+            "pull_request_review_id": 555,
+            "original_commit_id": "old",
+            "reactions": {"+1": 2, "-1": 0},
+            "body": "🟠 **Off by one**\n\nx\n\n````suggestion\n    for i in range(len(items)):\n````\n\n<sub>bug · confidence 90% · Redline</sub>",
+        },
+        {  # no suggestion, thumbs down
+            "id": 2,
+            "user": bot,
+            "path": "stats.py",
+            "original_line": 5,
+            "pull_request_review_id": 555,
+            "original_commit_id": "old",
+            "reactions": {"+1": 0, "-1": 1},
+            "body": "🟡 **Maybe slow**\n\ny\n\n<sub>bug · confidence 70% · Redline</sub>",
+        },
+        {"id": 3, "user": {"login": "octocat", "type": "User"}, "path": "stats.py", "body": "thanks", "reactions": {"+1": 5}},
+    ]
+    fake.files = {
+        ("stats.py", "old"): "def total(items):\n    s = 0\n    for i in range(len(items) + 1):\n        s += items[i]\n",
+        ("stats.py", "final"): "def total(items):\n    s = 0\n    for i in range(len(items)):\n        s += items[i]\n",
+    }
+    db.enqueue(conn, 99, "octo/app", 1, "final", base_sha, kind="feedback", payload={"action": "closed", "merged": True})
+    worker.run_once()
+
+    rows = conn.execute("SELECT * FROM comment_feedback ORDER BY github_comment_id").fetchall()
+    assert [(r["github_comment_id"], r["thumbs_up"], r["thumbs_down"], r["suggestion_applied"]) for r in rows] == [
+        (1, 2, 0, True),
+        (2, 0, 1, None),
+    ]
+    assert all(r["model"] == "openai/gpt-4o-mini" and r["pr_merged"] for r in rows)
+    [summary] = db.feedback_summary(conn)
+    assert (summary["comments"], summary["thumbs_up"], summary["thumbs_down"], summary["suggestions"], summary["applied"]) == (
+        2,
+        2,
+        1,
+        1,
+        1,
+    )
+    job = conn.execute("SELECT status, error FROM jobs WHERE kind = 'feedback'").fetchone()
+    assert job["status"] == "done" and job["error"] == "feedback: 2 comments, +2/-1 reactions, 1 of 1 fixes committed"

@@ -56,6 +56,34 @@ CREATE TABLE IF NOT EXISTS reviews (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE reviews ADD COLUMN IF NOT EXISTS tool TEXT NOT NULL DEFAULT 'review';
+
+-- Bring your own key: each installation's model and encrypted API key (see crypto.py).
+CREATE TABLE IF NOT EXISTS installations (
+    installation_id   BIGINT PRIMARY KEY,
+    account           TEXT        NOT NULL DEFAULT '',
+    model             TEXT,
+    api_key_encrypted TEXT,
+    updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Feedback on Redline's inline comments, collected when a PR closes
+-- (GitHub sends no webhook for reactions).
+CREATE TABLE IF NOT EXISTS comment_feedback (
+    github_comment_id  BIGINT PRIMARY KEY,
+    installation_id    BIGINT      NOT NULL,
+    repo               TEXT        NOT NULL,
+    pr_number          INTEGER     NOT NULL,
+    path               TEXT        NOT NULL,
+    line               INTEGER,
+    model              TEXT,                  -- from the review that posted it, when known
+    kind               TEXT        NOT NULL,  -- bug | improve
+    thumbs_up          INTEGER     NOT NULL DEFAULT 0,
+    thumbs_down        INTEGER     NOT NULL DEFAULT 0,
+    has_suggestion     BOOLEAN     NOT NULL DEFAULT false,
+    suggestion_applied BOOLEAN,               -- null: no suggestion, or can't tell
+    pr_merged          BOOLEAN     NOT NULL DEFAULT false,
+    updated_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 """
 
 
@@ -188,3 +216,71 @@ def last_reviewed_head(conn, repo: str, pr_number: int) -> str | None:
         (repo, pr_number),
     ).fetchone()
     return row["head_sha"] if row else None
+
+
+# ------------------------------------------------------------- installations
+
+
+def save_installation(conn, installation_id: int, account: str, model: str, api_key_encrypted: str) -> None:
+    conn.execute(
+        """INSERT INTO installations (installation_id, account, model, api_key_encrypted)
+           VALUES (%s, %s, %s, %s)
+           ON CONFLICT (installation_id) DO UPDATE
+           SET account = EXCLUDED.account, model = EXCLUDED.model,
+               api_key_encrypted = EXCLUDED.api_key_encrypted, updated_at = now()""",
+        (installation_id, account, model, api_key_encrypted),
+    )
+
+
+def get_installation(conn, installation_id: int) -> dict | None:
+    return conn.execute("SELECT * FROM installations WHERE installation_id = %s", (installation_id,)).fetchone()
+
+
+def list_installations(conn) -> list[dict]:
+    return conn.execute("SELECT installation_id, account, model, updated_at FROM installations ORDER BY account").fetchall()
+
+
+def delete_installation(conn, installation_id: int) -> bool:
+    """Forget an installation's settings and key (it was uninstalled, or the admin removed them)."""
+    row = conn.execute("DELETE FROM installations WHERE installation_id = %s RETURNING 1", (installation_id,)).fetchone()
+    return row is not None
+
+
+# ------------------------------------------------------------------ feedback
+
+
+def save_feedback(conn, rows: list[dict]) -> None:
+    for r in rows:
+        conn.execute(
+            """INSERT INTO comment_feedback (github_comment_id, installation_id, repo, pr_number, path, line, model, kind,
+                                            thumbs_up, thumbs_down, has_suggestion, suggestion_applied, pr_merged)
+               VALUES (%(github_comment_id)s, %(installation_id)s, %(repo)s, %(pr_number)s, %(path)s, %(line)s, %(model)s,
+                       %(kind)s, %(thumbs_up)s, %(thumbs_down)s, %(has_suggestion)s, %(suggestion_applied)s, %(pr_merged)s)
+               ON CONFLICT (github_comment_id) DO UPDATE
+               SET thumbs_up = EXCLUDED.thumbs_up, thumbs_down = EXCLUDED.thumbs_down,
+                   suggestion_applied = EXCLUDED.suggestion_applied, pr_merged = EXCLUDED.pr_merged,
+                   model = COALESCE(EXCLUDED.model, comment_feedback.model), updated_at = now()""",
+            r,
+        )
+
+
+def model_for_review(conn, github_review_id: int | None) -> str | None:
+    if github_review_id is None:
+        return None
+    row = conn.execute("SELECT model FROM reviews WHERE github_review_id = %s LIMIT 1", (github_review_id,)).fetchone()
+    return row["model"] if row else None
+
+
+def feedback_summary(conn, installation_id: int | None = None) -> list[dict]:
+    """Per model: comments, reactions and how many suggested fixes were committed."""
+    return conn.execute(
+        """SELECT COALESCE(model, 'unknown') AS model, kind,
+                  count(*) AS comments,
+                  sum(thumbs_up) AS thumbs_up, sum(thumbs_down) AS thumbs_down,
+                  count(*) FILTER (WHERE has_suggestion) AS suggestions,
+                  count(*) FILTER (WHERE suggestion_applied) AS applied
+           FROM comment_feedback
+           WHERE %(inst)s::bigint IS NULL OR installation_id = %(inst)s::bigint
+           GROUP BY 1, 2 ORDER BY 1, 2""",
+        {"inst": installation_id},
+    ).fetchall()

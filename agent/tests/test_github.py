@@ -121,7 +121,6 @@ def test_signature_verification():
         ("pull_request", pr_payload("opened"), True),
         ("pull_request", pr_payload("synchronize"), True),
         ("pull_request", pr_payload("ready_for_review"), True),
-        ("pull_request", pr_payload("closed", state="closed"), False),
         ("pull_request", pr_payload("opened", draft=True), False),
         ("pull_request", pr_payload("labeled"), False),
         ("issues", {"action": "opened"}, False),
@@ -133,6 +132,25 @@ def test_pull_request_events(event, payload, queued):
     if task:
         assert (task.kind, task.installation_id, task.repo, task.pr_number) == ("pr_event", 99, "octo/app", 7)
         assert task.payload["action"] == payload["action"]
+
+
+def test_closed_pr_queues_feedback_collection():
+    payload = pr_payload("closed", state="closed")
+    payload["pull_request"].update(merged=True, closed_at="2026-12-23T10:00:00Z")
+    task = parse_event("pull_request", payload)
+    assert (task.kind, task.pr_number, task.head_sha) == ("feedback", 7, "h" * 40)
+    assert task.payload == {"action": "closed", "merged": True} and task.dedupe_key == "2026-12-23T10:00:00Z"
+
+
+def test_uninstall_forgets_the_installation():
+    forgotten, queued = [], []
+    client = TestClient(create_app(SECRET, enqueue=queued.append, forget_installation=forgotten.append))
+    body = json.dumps({"action": "deleted", "installation": {"id": 99}}).encode()
+    resp = client.post(
+        "/webhooks/github", content=body, headers={"X-GitHub-Event": "installation", "X-Hub-Signature-256": sign(body)}
+    )
+    assert resp.json() == {"ok": True, "forgot_installation": 99}
+    assert forgotten == [99] and queued == []
 
 
 def comment_payload(body: str, *, on_pr=True, bot=False, review=False, reply_to=None) -> dict:

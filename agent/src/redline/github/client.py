@@ -1,5 +1,7 @@
 """The few GitHub REST calls Redline needs, using an installation token."""
 
+import base64
+
 import httpx
 
 from redline.github.auth import API
@@ -69,6 +71,21 @@ class GitHubClient:
 
     def get_review_comment(self, repo: str, comment_id: int) -> dict:
         return self._request("GET", f"/repos/{repo}/pulls/comments/{comment_id}")
+
+    def get_file_text(self, repo: str, path: str, ref: str) -> str | None:
+        """A file's text at a commit, or None if it doesn't exist there (or isn't text)."""
+        resp = self._http.get(f"/repos/{repo}/contents/{path}", params={"ref": ref})
+        if resp.status_code == 404:
+            return None
+        if resp.status_code >= 400:
+            raise GitHubError(f"GET contents {path} -> {resp.status_code}: {resp.text[:300]}")
+        data = resp.json()
+        if not isinstance(data, dict) or data.get("encoding") != "base64":
+            return None  # a directory, a symlink, or a file too large for this endpoint
+        try:
+            return base64.b64decode(data["content"]).decode()
+        except (ValueError, UnicodeDecodeError):
+            return None
 
     def react(self, repo: str, comment_id: int, content: str, *, review_comment: bool = False) -> dict:
         """Add a reaction (e.g. "eyes") to show a command was picked up."""
