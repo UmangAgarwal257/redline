@@ -64,7 +64,8 @@ GITHUB_APP_ID=123456
 GITHUB_PRIVATE_KEY_PATH=~/.config/redline/redline.pem
 GITHUB_WEBHOOK_SECRET=the-secret-from-step-2
 DATABASE_URL=postgresql://redline@localhost:5433/redline
-REDLINE_MODEL=gemini/gemini-3.5-flash-lite
+REDLINE_MODEL=anthropic/claude-sonnet-5-6
+ANTHROPIC_API_KEY=sk-ant-...
 ```
 
 ## 5. Run it
