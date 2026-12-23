@@ -324,7 +324,10 @@ class _Run:
         result = review_files(files, config, self.llm, repo=self.co.workdir, head=self.head)
         review_id = self._post_review(result, since)
         db.save_review(self.w.conn, self.job, result, review_id, head_sha=self.head)
-        self.gh.set_status(self.job.repo, self.head, "success", status_description(result))
+        status = status_description(result)
+        if self.cfg.warnings:
+            status += " · check .redline.toml"  # the details are in the review summary
+        self.gh.set_status(self.job.repo, self.head, "success", status)
         scope = f" (new commits since {since[:7]})" if since else ""
         return f"review{scope}: {len(result.comments)} comments, {len(result.dropped)} dropped"
 
@@ -342,6 +345,10 @@ class _Run:
         if not result.comments:
             return None
         summary = review_summary(result)
+        if self.cfg.warnings:
+            summary += "\n\n**Problems in `.redline.toml`** (defaults used instead):\n" + "\n".join(
+                f"- {w}" for w in self.cfg.warnings
+            )
         if since:
             summary = summary.replace(
                 "**Redline** found", f"**Redline** reviewed the new commits since `{since[:7]}` and found", 1

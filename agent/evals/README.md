@@ -1,78 +1,91 @@
-# Redline evals
+# How accurate is Redline?
 
-How Redline measures its own review quality.
+**Short answer:** with Claude Sonnet 5.6, Redline caught 81% of real bugs and 88% of planted bugs, and 94%
+of its comments pointed at a real problem. It raised a false alarm on 1 of 35 bug-free pull requests, and
+that one comment turned out to be a real bug nobody had noticed. A review cost about 1 cent.
 
-## Cases (`private/data/`, not published)
+## Results
 
-| File | What it is |
+199 pull requests from real open-source projects, in Python, JavaScript, TypeScript, Go, Rust and Java:
+
+| What we measured | Result |
 |---|---|
-| `<lang>.jsonl` | **Planted bugs** and **clean PRs**. Each PR adds one real function from an open-source project. Planted cases have one bug inserted by `mutate.py` at a known line; clean cases are untouched, so any comment is a false alarm. |
-| `<lang>-real.jsonl` | **Real bugs** from SWE-bench Verified (Python) and Multi-SWE-bench (other languages). Each PR undoes a real, human-verified fix, so it brings the bug back; the lines the fix touched are the answer. |
+| Real bugs caught | **81%** of 59 |
+| Planted bugs caught | **88%** of 105 |
+| Comments that point at a real problem | **94%** |
+| Bug-free PRs with a false alarm | **1 of 35*** |
+| Cost per pull request | **$0.012** |
+| Typical time per review | **16 seconds** |
 
-Every case has a fixed **dev/test split** (a hash of its id). Tune prompts on `dev`, report `test`.
+\* That comment found a real, previously unreported bug in the Rust library
+[bytes](https://github.com/tokio-rs/bytes) (arguments passed in the wrong order, so an error message was
+backwards). By our own rule it still counts as a false alarm.
 
-## Running
+**The model matters, and Redline works with any of them.** On the same 91 pull requests:
 
-```bash
-# From the repo root. Reviewer = $REDLINE_MODEL unless --model is given.
-uv run --project agent python -m redline.evals.run run --lang all --split test
-uv run --project agent python -m redline.evals.run rescore          # re-apply labels.jsonl, no model calls
-uv run --project agent python -m redline.evals.label show           # judge disagreements needing a tie-break
-```
+| Model | Real bugs caught | Comments correct | False alarms on bug-free PRs |
+|---|---|---|---|
+| Claude Sonnet 5.6 | **75%** | **94%** | **1 of 16** |
+| GPT-6 Luna (through the Codex CLI) | 71% | 90% | 4 of 16 |
 
-`--model manual/<name>` writes each request to `~/.redline-manual/<name>/requests/` and reads
-answers from `.../answers/`, so a person, another tool or another agent can act as the reviewer
-through the same pipeline. Run the command again after answering to continue (reviews, then critique).
+**Showing the model the surrounding code helps.** Redline doesn't send only the changed lines: it also
+sends the whole function around each change and the definitions of the functions it calls. Measured with
+and without that on the same pull requests, it caught 4 points more planted bugs with Sonnet, and with Luna
+4 points more real bugs and 3 points more correct comments. Checked without any model, that surrounding
+code reached the reviewer in 100% of cases, in all six languages.
 
-## Context retrieval (no model needed)
+**Generated tests (`/test`) work.** Of 211 tests Sonnet wrote, all 211 passed on the correct code, and they
+caught 7 of 10 planted bugs.
 
-Any model can only reason about code it's shown, so this measures Redline's own context step:
+## How we test it
 
-```bash
-uv run --project agent python -m redline.evals.context_eval --lang all --show-misses
-```
+Each test is a pull request with a known answer, of one of three kinds:
 
-It checks that the reviewer sees the function containing the bug and the definitions of functions called
-next to it.
+- **Real bugs.** We take a bug fix that was really made and verified in an open-source project (from the
+  SWE-bench Verified and Multi-SWE-bench collections, e.g. gson, dayjs, ripgrep, dubbo) and undo it, so the
+  pull request brings the bug back. The lines the fix changed are the answer.
+- **Planted bugs.** A pull request adds a real function from an open-source project with one small bug
+  inserted at a known line: `<` instead of `<=`, a removed null check, two arguments swapped, a dropped
+  `await`, and so on.
+- **Bug-free pull requests.** The same kind of pull request with no bug added. Any comment is a false
+  alarm.
 
-## Results (headline)
+**When does a comment count?** It has to be within 5 lines of the bug, and two AI judges (Claude Sonnet
+5.6 and Claude Haiku 5.5) must both agree it describes that bug. When they disagree, a person decides and
+writes down why. Until then the comment counts as a miss.
 
-Claude Sonnet 5.6 as the reviewer, all 199 cases across six languages (planted bugs, real bugs from
-SWE-bench Verified and Multi-SWE-bench, and clean PRs), default pipeline. Judged by Claude Sonnet 5.6 and
-Claude Haiku 5.5:
+**No tuning on the test.** The pull requests are split in half once, by a fixed rule. All prompt and
+design decisions were made on one half; the results above come from both halves, and the model
+comparison from the half never used for decisions.
 
-| Planted bugs caught | Real bugs caught | Comments correct | Clean PRs flagged | Cost per PR |
-|---|---|---|---|---|
-| 88% | 81% | 94% | 1 of 35* | $0.012 |
+**The test pull requests stay private** so that they can't leak into the training data of future AI models,
+which would make the results look better than they are.
 
-\* That one comment found a real, previously unreported bug in tokio-rs/bytes. It still counts as a false
-alarm.
+## Where Redline still falls short
 
-On the test split (91 cases), Sonnet 5.6 beats GPT-6 Luna (through the Codex CLI) on every measure:
-real bugs 75% vs 71%, comments correct 94% vs 90%, clean PRs flagged 1 vs 4 of 16.
+- **Easier than real life.** A pull request that undoes one fix is smaller and more focused than a typical
+  pull request.
+- **Models may have seen these bugs.** The real-bug collections are public, so a model may have seen the
+  fixes during training. Planted bugs are new, and Redline catches those at least as often.
+- **Simple planted bugs.** Planted bugs are one-line changes; real bugs are more varied. A few planted
+  changes don't change behaviour at all and can't be caught, and a few would be type errors a compiler
+  catches first.
+- **Small numbers.** With 199 pull requests, differences of a few points between models or settings are
+  within noise.
 
-Context retrieval helps by a few points: +4 on planted bugs for Sonnet, and +4 on real bugs and +3 on
-correct comments for Luna, measured with and without it on the same cases. Retrieval itself, checked
-without a model: the function around the bug and the definitions it calls reach the reviewer in 100% of
-measured cases, in all six languages. Generated tests (`/test`): 211 of 211 pass on correct code, and they
-catch 7 of 10 planted bugs.
+## Running the evals yourself
 
-Case files, judge tie-breaks and detailed per-language tables are kept in `private/` (not published).
+The original test pull requests are private, but you can build your own set the same way and test any
+model. Commands run from the repository root; the reviewer is `$REDLINE_MODEL` unless you pass `--model`.
 
-## Scoring
-
-A comment within 5 lines of the bug is checked by two judge models (by default Claude Sonnet 5.6 and
-Claude Haiku 5.5; set `REDLINE_JUDGES` to any two LiteLLM models). Both must agree it describes the bug. Disagreements (or an unavailable judge) are tie-broken by hand, with a written
-reason, and count as misses until then.
-
-## Rebuilding the cases
+Build cases (planted bugs and bug-free PRs from open-source repos, and real bugs from the benchmark files):
 
 ```bash
 uv run --project agent python -m redline.evals.dataset --lang go --seeded 15 --clean 5
 uv run --project agent python -m redline.evals.realbugs --lang go --count 10
 ```
 
-Real-bug sources go in `sources/` (not committed):
+The real-bug benchmark files go in `agent/evals/sources/`:
 
 ```bash
 D=agent/evals/sources
@@ -87,14 +100,16 @@ for f in js/axios__axios js/expressjs__express js/iamkun__dayjs ts/darkreader__d
 done
 ```
 
-## Known limitations
+Run and score:
 
-- Some planted bugs are equivalent mutants (e.g. `key[0]` vs `key[1]` on a doubled-letter key), which
-  change nothing and can't be caught.
-- Planted "swapped arguments" bugs can be type errors in typed languages (the planter checks syntax,
-  not types), so some would never pass a compiler or CI.
-- The feature-PR filter is a keyword rule and misses some (e.g. titles with "expose" or "adding");
-  it was not changed after seeing results.
-- Real-bug benchmarks are public, so models may have seen these fixes in training. Planted bugs are new.
-- A PR that undoes one fix is smaller and more focused than a typical PR, so it's easier than real life.
-- Planted bugs are single-token or single-line changes; real bugs are more varied.
+```bash
+uv run --project agent python -m redline.evals.run run --lang all --split test   # review and judge
+uv run --project agent python -m redline.evals.label show                        # judge disagreements to settle
+uv run --project agent python -m redline.evals.run rescore                       # re-score after settling, no model calls
+uv run --project agent python -m redline.evals.context_eval --lang all           # surrounding-code check, no model
+```
+
+Judges are set with `REDLINE_JUDGES` (two LiteLLM models), and `REDLINE_MAX_SPEND_USD` caps spending.
+`--model manual/<name>` writes each review request to `~/.redline-manual/<name>/requests/` and reads
+answers from `.../answers/`, so a person, another tool or another agent can act as the reviewer through
+the same pipeline.

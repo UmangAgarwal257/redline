@@ -214,6 +214,18 @@ def test_repo_config_turns_tools_off(conn, make_repo, tmp_path):
     assert conn.execute("SELECT error FROM jobs").fetchone()["error"] == "nothing enabled in .redline.toml"
 
 
+def test_invalid_repo_config_is_reported(conn, make_repo, tmp_path):
+    repo, _, _ = make_repo({"stats.py": BASE, ".redline.toml": '[review]\nmax_comments = "lots"\n'}, {"stats.py": HEAD})
+    clone_base, base_sha, head_sha = serve_as_github(repo, tmp_path)
+    fake = FakeGitHub(head_sha, base_sha)
+    db.enqueue(conn, 99, "octo/app", 1, head_sha, base_sha, payload={"action": "synchronize"})
+    make_worker(conn, fake, clone_base).run_once()
+
+    [review_post] = fake.posted("/reviews")
+    assert "Problems in `.redline.toml`" in review_post["body"] and "review.max_comments" in review_post["body"]
+    assert fake.posted(head_sha)[-1]["description"].endswith("check .redline.toml")
+
+
 def test_new_push_reviews_only_new_commits(conn, playground):
     repo, clone_base, base_sha, first_head, fake = playground
     worker = make_worker(conn, fake, clone_base)

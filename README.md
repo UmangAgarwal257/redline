@@ -2,89 +2,104 @@
 
 [![CI](https://github.com/UmangAgarwal257/redline/actions/workflows/ci.yml/badge.svg)](https://github.com/UmangAgarwal257/redline/actions/workflows/ci.yml)
 
-An AI pull request reviewer for GitHub that measures its own quality.
+**Catch bugs in pull requests before your reviewers do.**
 
-Redline reads a PR, pulls in the surrounding code it needs, and leaves a few high-confidence inline
-comments with one-click fixes. It works with any LLM provider through your own API key, and supports
-Python, JavaScript, TypeScript, Go, Rust and Java.
+Redline is an AI reviewer for GitHub. When you open a pull request, it reads the change and the code
+around it. Then it leaves a few comments on lines that are actually wrong, each with a fix you can commit
+in one click. If it finds nothing, it says nothing.
 
-## Results
+It works with Python, JavaScript, TypeScript, Go, Rust and Java, and with any AI model you have a key for.
 
-Measured on 199 PRs built from real open-source projects in all six languages, with Claude Sonnet 5.6
-as the reviewer:
+## What it looks like
 
-| Planted bugs caught | Real bugs caught | Comments correct | Clean PRs flagged | Cost per PR |
-|---|---|---|---|---|
-| 88% | 81% | 94% | 1 of 35* | $0.012 |
+A real comment Redline left during testing, on the open-source Rust library
+[bytes](https://github.com/tokio-rs/bytes). The bug had gone unnoticed there:
 
-\* That comment found a real, previously unreported bug in tokio-rs/bytes. It still counts as a false
-alarm.
+> 🟡 **Arguments to `panic_does_not_fit` are swapped**
+>
+> `panic_does_not_fit(size, nbytes)` expects the integer type's size first and the requested count second.
+> Calling `put_int_le(x, 9)` panics with "the integer type can fit 9 bytes, but nbytes is 8", which is
+> the reverse of what happened.
+>
+> ```diff
+> -            None => panic_does_not_fit(nbytes, slice.len()),
+> +            None => panic_does_not_fit(slice.len(), nbytes),
+> ```
+> **Commit suggestion**
+>
+> <sub>bug · confidence 95% · Redline</sub>
 
-Real bugs come from SWE-bench Verified and Multi-SWE-bench: each PR undoes a human-verified fix, so it
-brings the bug back. Two judge models must agree that a comment describes the bug. Method, comparisons
-and limitations: [agent/evals/README.md](agent/evals/README.md).
+## What you get on every pull request
 
-## Features
+- **A short review.** Up to 5 comments, only on bugs it's confident about. Each one says what goes wrong,
+  and comes with a one-click fix whenever the fix is clear.
+- **A PR description.** A summary of the change and a file-by-file table, written into the description
+  when the PR opens.
+- **Follow-ups that stay small.** When you push more commits, Redline reviews only the new ones.
+- **A status check** on each commit that shows the review is done. It never blocks merging.
 
-- **Reviews** with committable ```` ```suggestion ```` blocks. Comments are capped and filtered by
-  confidence, and every suggested fix is checked to still parse before it's posted.
-- **Context retrieval** with tree-sitter: the function around each change, the definitions of the
-  functions it calls, and its call sites.
-- **Commands in PR comments:**
+## Ask it for more
 
-  | Command | What it does |
-  |---|---|
-  | `/review` | Bug-focused review with suggested fixes |
-  | `/describe` | Writes the PR title and description |
-  | `/ask <question>` | Answers questions about the PR, also in inline threads |
-  | `/improve` | Non-bug improvements as suggestions |
-  | `/docs` | Doc comments for changed functions |
-  | `/test` | Writes unit tests in the repo's own framework and runs them in a Docker sandbox |
-  | `/changelog` | Proposes a CHANGELOG entry |
+Type a command at the start of any comment on the pull request:
 
-- **Incremental reviews:** a new push reviews only the new commits.
-- **Large PRs:** riskier files first, big files split into chunks, generated and lock files skipped.
-- **Per-repo settings** in `.redline.toml`, read from the base branch so a PR can't loosen its own review.
-- **Any model:** LiteLLM in `<provider>/<model>` format, with a disk cache, retries and an optional
-  spend cap (`REDLINE_MAX_SPEND_USD`).
+| Command | What you get |
+|---|---|
+| `/review` | A fresh review of the whole PR |
+| `/ask <question>` | An answer about the change, e.g. `/ask why is the retry needed?` Reply to one of Redline's comments to ask about that line. |
+| `/describe` | The PR description, rewritten |
+| `/improve` | Suggestions that aren't bugs: readability, performance, idioms |
+| `/test` | Unit tests for the changed code, in the test framework your repo already uses. With the sandbox turned on, Redline runs them first and tells you which pass. |
+| `/docs` | Doc comments for the functions you changed |
+| `/changelog` | A CHANGELOG entry |
+| `/help` | This list |
 
-## How it works
+Redline reacts with 👀 when it picks up a command.
 
-```
-GitHub ── webhook ──▶ FastAPI (signature checked) ──▶ Postgres job queue ──▶ worker
-                                                                              │
-             diff → context (tree-sitter) → review (LLM) → filters → GitHub review
-```
+## How good is it?
 
-The review engine doesn't depend on GitHub: the worker, the CLI and the eval harness all call it.
+We tested Redline on 199 pull requests from real open-source projects, in all six languages:
 
-## Layout
+| | Result |
+|---|---|
+| Real bugs caught (bugs that were really fixed in projects like gson, dayjs and ripgrep) | **81%** |
+| Comments that point at a real problem | **94%** |
+| Bug-free PRs where it raised a false alarm | **1 in 35**, and that comment turned out to be the real bytes bug above |
+| Cost per pull request, with Claude Sonnet 5.6 | **about 1 cent** |
 
-- `agent/src/redline/core/`: diff parsing, context retrieval, review, model wrapper
-- `agent/src/redline/tools/`: describe, ask, improve, changelog, test generation
-- `agent/src/redline/github/`: GitHub App auth, webhooks, commands, posting reviews
-- `agent/src/redline/evals/`: eval harness (case builders, bug planter, judges, scoring)
-- `docs/github-app.md`: setting up your own GitHub App
+How we measured, and where Redline still falls short: [How accurate is Redline?](agent/evals/README.md)
 
-## Getting started
+## Your code, your model, your key
 
-```bash
-cp .env.example .env      # set REDLINE_MODEL and your provider's API key
-cd agent && uv sync
-```
+- **You choose the model.** Claude, GPT, Gemini, Llama, or anything else
+  [LiteLLM](https://docs.litellm.ai/docs/providers) supports. Claude Sonnet 5.6 is the recommended
+  default.
+- **You run it.** Redline runs on your own machine or server. Your code goes only to the AI provider you
+  picked, under your own account.
+- **You control the cost.** Set a spending limit and Redline stops calling the model when it's reached.
 
-Review a branch from the command line:
+## Get started
 
-```bash
-uv run --project agent redline review --repo path/to/repo --base main --head my-branch
-```
+Redline isn't offered as a hosted app yet, so you run your own copy. It takes about 15 minutes:
+**[Set up Redline](docs/setup.md)**.
 
-Run it as a GitHub App: see [docs/github-app.md](docs/github-app.md).
+Then fine-tune it per repository with a `.redline.toml` file: turn automatic reviews on or off, skip
+folders, change how many comments it may leave, or give it house rules like "money is always in integer
+cents". See **[Configuration](docs/configuration.md)**.
 
-## Development
+## Questions
 
-```bash
-scripts/dev-db.sh start   # local Postgres, used by the queue tests
-cd agent
-uv run pytest
-```
+**Will it flood my PRs with comments?** No. It leaves at most 5 comments (you can change that), drops
+anything it isn't sure about, and stays silent when it finds nothing.
+
+**Does it review style and formatting?** No. Reviews are about bugs. Use `/improve` when you want style
+and readability suggestions.
+
+**What about huge pull requests?** Redline reviews the riskiest files first, skips lock files and
+generated code, and tells you which files it didn't get to.
+
+**Can a pull request turn its own review off?** No. Settings are read from the branch the pull request
+merges into, not from the pull request itself.
+
+---
+
+Want to work on Redline itself? See [CONTRIBUTING.md](CONTRIBUTING.md).
