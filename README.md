@@ -99,7 +99,3 @@ generated code, and tells you which files it didn't get to.
 
 **Can a pull request turn its own review off?** No. Settings are read from the branch the pull request
 merges into, not from the pull request itself.
-
----
-
-Want to work on Redline itself? See [CONTRIBUTING.md](CONTRIBUTING.md).
