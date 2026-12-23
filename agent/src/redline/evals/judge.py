@@ -1,8 +1,8 @@
 """Decide whether a review comment describes the case's known bug.
 
-Two models from different families judge each candidate comment. If they
+Two different models judge each candidate comment. If they
 agree, that's the answer. If they disagree, or one of them is unavailable
-(free-tier quotas run out), the comment is "disputed" and needs a tie-break in
+(an API error or quota), the comment is "disputed" and needs a tie-break in
 agent/evals/labels.jsonl. Until then it counts as a miss, so disputes can only
 make the reported numbers more conservative.
 """

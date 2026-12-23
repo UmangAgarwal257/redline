@@ -41,8 +41,8 @@ VARIANTS = {
     "context": dict(use_context=True, use_critique=False),
     "full": dict(use_context=True, use_critique=True),
 }
-# Two judges from different providers. Override with REDLINE_JUDGES in .env.
-DEFAULT_JUDGES = "gemini/gemini-3.1-flash-lite,groq/openai/gpt-oss-20b"
+# Two different judge models; both must agree. Override with REDLINE_JUDGES in .env.
+DEFAULT_JUDGES = "anthropic/claude-sonnet-5-6,anthropic/claude-haiku-5-5"
 
 console = Console()
 app = typer.Typer(add_completion=False)

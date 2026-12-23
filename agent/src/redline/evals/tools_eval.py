@@ -33,7 +33,7 @@ from redline.tools import PRContext, describe, improve, testgen
 
 console = Console()
 app = typer.Typer(add_completion=False)
-DEFAULT_MODEL = "gemini/gemini-3.1-flash-lite"
+DEFAULT_MODEL = "anthropic/claude-sonnet-5-6"
 
 
 def _sample(per_lang: int, kinds: set[str], seed: int = 3) -> list[Case]:

@@ -8,6 +8,7 @@
 - Every call's cost and latency is recorded, so reviews and evals can report them.
 """
 
+import fcntl
 import hashlib
 import json
 import logging
@@ -64,6 +65,81 @@ MANUAL_DIR = Path(os.environ.get("REDLINE_MANUAL_DIR", Path.home() / ".redline-m
 
 DEFAULT_CACHE_DIR = Path(os.environ.get("REDLINE_CACHE_DIR", Path.cwd() / ".redline-cache"))
 
+# Prices LiteLLM doesn't know yet (USD per token), from Anthropic's pricing page.
+EXTRA_PRICES = {
+    "claude-sonnet-5-6": (2e-06, 1e-05),
+    "claude-opus-5-6": (4e-06, 2e-05),
+}
+for _name, (_in, _out) in EXTRA_PRICES.items():
+    if _name not in litellm.model_cost:
+        litellm.register_model(
+            {
+                _name: {
+                    "input_cost_per_token": _in,
+                    "output_cost_per_token": _out,
+                    "litellm_provider": "anthropic",
+                    "mode": "chat",
+                    "max_tokens": 128000,
+                    "max_output_tokens": 128000,
+                    "max_input_tokens": 1000000,
+                },
+            }
+        )
+
+
+def is_claude(model: str) -> bool:
+    name = model.lower()
+    return not name.startswith("manual/") and (name.startswith(("anthropic/", "claude")) or "/claude" in name)
+
+
+def known_price(model: str) -> bool:
+    bare = model.split("/", 1)[1] if model.startswith("anthropic/") else model
+    info = litellm.model_cost.get(model) or litellm.model_cost.get(bare) or {}
+    return bool(info.get("input_cost_per_token"))
+
+
+class SpendLedger:
+    """Total paid spend across every process, in a small JSON file, with a cap.
+
+    Set REDLINE_MAX_SPEND_USD to enforce a cap (calls are refused once it's reached) and
+    REDLINE_SPEND_LEDGER to choose the file (default ~/.redline-spend.json).
+    """
+
+    def __init__(self, path: Path | None = None, cap: float | None = None):
+        self.path = path or Path(os.environ.get("REDLINE_SPEND_LEDGER", Path.home() / ".redline-spend.json"))
+        cap_env = os.environ.get("REDLINE_MAX_SPEND_USD")
+        self.cap = cap if cap is not None else (float(cap_env) if cap_env else None)
+
+    def _locked(self, update=None) -> float:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with open(self.path, "a+") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            f.seek(0)
+            raw = f.read().strip()
+            data = json.loads(raw) if raw else {"total_usd": 0.0, "calls": 0}
+            if update is not None:
+                data["total_usd"] += update
+                data["calls"] += 1
+                f.seek(0)
+                f.truncate()
+                f.write(json.dumps(data))
+            return data["total_usd"]
+
+    def total(self) -> float:
+        return self._locked()
+
+    def add(self, usd: float) -> float:
+        return self._locked(usd)
+
+    def check(self, model: str) -> None:
+        if self.cap is None:
+            return
+        if not known_price(model):
+            raise LLMError(f"{model}: no known price, so the spending cap can't be enforced; refusing to call it")
+        spent = self.total()
+        if spent >= self.cap:
+            raise LLMError(f"spending cap reached: ${spent:.2f} of ${self.cap:.2f} spent")
+
 
 @dataclass
 class Usage:
@@ -112,7 +188,7 @@ class LLM:
         rpm: int | None = None,
         cache: bool = True,
         cache_dir: Path = DEFAULT_CACHE_DIR,
-        mode: instructor.Mode = instructor.Mode.JSON,
+        mode: instructor.Mode | None = None,
         retries: int = 5,
         timeout: float = 180.0,
         cache_only: bool = False,
@@ -123,8 +199,12 @@ class LLM:
         self.usage = Usage()
         self.limiter = RateLimiter.for_model(model, rpm if rpm is not None else _env_int("REDLINE_RPM"))
         self.cache = diskcache.Cache(str(cache_dir)) if cache else None
+        # Claude 5.5+ rejects forced tool use, which JSON mode turns into for Anthropic, so ask for JSON in the text.
+        if mode is None:
+            mode = instructor.Mode.MD_JSON if is_claude(model) else instructor.Mode.JSON
         # max_retries=0 turns off the OpenAI client's own hidden retries; we retry in _call_with_retries.
         self.client = instructor.from_litellm(partial(litellm.completion, max_retries=0), mode=mode)
+        self.ledger = SpendLedger()
         self.retries = retries
         self.timeout = timeout  # seconds per request; a hung provider must not stall an eval
         self.cache_only = cache_only  # evals: score what's cached, mark the rest pending
@@ -153,11 +233,15 @@ class LLM:
                 self.cache.set(key, obj.model_dump_json())
             return obj
 
+        self.ledger.check(self.model)
         started = time.perf_counter()
         obj, completion = self._call_with_retries(messages, response_model, temperature, max_retries)
+        cost = _cost(completion)
         self.usage.calls += 1
         self.usage.latency_s += time.perf_counter() - started
-        self.usage.cost_usd += _cost(completion)
+        self.usage.cost_usd += cost
+        if cost:
+            self.ledger.add(cost)
 
         if self.cache is not None:
             self.cache.set(key, obj.model_dump_json())
@@ -194,7 +278,6 @@ class LLM:
                     model=self.model,
                     messages=messages,
                     response_model=response_model,
-                    temperature=temperature,
                     # Instructor re-asks only when the JSON fails validation; API errors come to us.
                     max_retries=Retrying(
                         stop=stop_after_attempt(max_retries + 1),
@@ -204,6 +287,7 @@ class LLM:
                     num_retries=0,  # we handle API retries here
                     timeout=self.timeout,
                     api_key=self.api_key,
+                    **self._model_params(temperature),
                     **self.extra,
                 )
             except Exception as exc:
@@ -216,6 +300,13 @@ class LLM:
                 # Exponential backoff with jitter: ~2s, 4s, 8s, 16s, 32s.
                 time.sleep(2 ** (attempt + 1) * (0.75 + random.random() / 2))
         raise AssertionError("unreachable")
+
+    def _model_params(self, temperature: float) -> dict:
+        """Claude 5.5+ rejects a temperature and thinks before answering (billed as output), so
+        it gets room for that instead; other models get the requested temperature."""
+        if is_claude(self.model):
+            return {"max_tokens": 16000}
+        return {"temperature": temperature}
 
     def _bounded(self, fn, **kwargs):
         """Run one request, giving up after `self.timeout` seconds of wall-clock time.

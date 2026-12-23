@@ -93,3 +93,37 @@ def test_spent_daily_quota_fails_immediately(no_sleep, monkeypatch):
     with pytest.raises(LLMError):
         llm.structured([{"role": "user", "content": "hi"}], Answer)
     assert no_sleep == []
+
+
+def test_spending_cap_blocks_calls_once_reached(tmp_path, monkeypatch):
+    from redline.core.llm import SpendLedger
+
+    monkeypatch.setenv("REDLINE_MAX_SPEND_USD", "0.50")
+    ledger = SpendLedger()
+    ledger.check("anthropic/claude-sonnet-5-6")  # under the cap: fine
+    ledger.add(0.30)
+    ledger.add(0.25)
+    assert round(ledger.total(), 2) == 0.55
+    with pytest.raises(LLMError, match="spending cap reached"):
+        ledger.check("anthropic/claude-sonnet-5-6")
+
+
+def test_cap_refuses_models_without_a_known_price(monkeypatch):
+    from redline.core.llm import SpendLedger
+
+    monkeypatch.setenv("REDLINE_MAX_SPEND_USD", "5")
+    with pytest.raises(LLMError, match="no known price"):
+        SpendLedger().check("anthropic/claude-imaginary-9")
+
+
+def test_claude_calls_skip_temperature_and_forced_tools():
+    import instructor
+
+    from redline.core.llm import is_claude, known_price
+
+    claude = LLM("anthropic/claude-sonnet-5-6", cache=False)
+    assert is_claude(claude.model) and claude.client.mode == instructor.Mode.MD_JSON
+    assert claude._model_params(0.0) == {"max_tokens": 16000}
+    other = LLM("gemini/gemini-3.5-flash-lite", cache=False)
+    assert other._model_params(0.0) == {"temperature": 0.0}
+    assert known_price("anthropic/claude-sonnet-5-6") and known_price("claude-opus-5-6")
