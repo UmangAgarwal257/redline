@@ -510,3 +510,20 @@ def test_closed_pr_records_reactions_and_committed_fixes(conn, playground):
     )
     job = conn.execute("SELECT status, error FROM jobs WHERE kind = 'feedback'").fetchone()
     assert job["status"] == "done" and job["error"] == "feedback: 2 comments, +2/-1 reactions, 1 of 1 fixes committed"
+
+
+def test_dashboard_schema_matches_the_database(conn):
+    """The dashboard (web/src/lib/schema.ts) reads tables this worker creates; every column it names must exist."""
+    import re
+    from pathlib import Path
+
+    source = (Path(__file__).resolve().parents[2] / "web" / "src" / "lib" / "schema.ts").read_text()
+    tables = re.findall(r'pgTable\("(\w+)", \{(.*?)\n\}\)', source, re.S)
+    assert tables, "no tables found in schema.ts"
+    for table, body in tables:
+        wanted = set(re.findall(r'\w+\("(\w+)"', body))
+        found = {
+            r["column_name"]
+            for r in conn.execute("SELECT column_name FROM information_schema.columns WHERE table_name = %s", (table,)).fetchall()
+        }
+        assert wanted <= found, f"{table}: dashboard uses columns the database lacks: {sorted(wanted - found)}"
