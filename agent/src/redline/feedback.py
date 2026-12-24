@@ -10,18 +10,19 @@ import re
 
 from redline import db
 from redline.github.client import GitHubClient
+from redline.github.format import BUG_MARKER, IMPROVE_MARKER, OLD_MARKER, is_redline_comment
 from redline.tools.improve import ICON as IMPROVE_CATEGORIES
 
-MARKER = "· Redline</sub>"
 SUGGESTION = re.compile(r"`{3,}suggestion\n(.*?)\n?`{3,}", re.DOTALL)
 
 
-def is_redline_comment(c: dict) -> bool:
-    return c.get("user", {}).get("type") == "Bot" and MARKER in (c.get("body") or "")
-
-
 def comment_kind(body: str) -> str:
-    return "improve" if any(f"{cat} {MARKER}" in body for cat in IMPROVE_CATEGORIES) else "bug"
+    if IMPROVE_MARKER in body:
+        return "improve"
+    if BUG_MARKER in body:
+        return "bug"
+    # Comments posted before the markers existed: /improve ones ended "<category> · Redline</sub>".
+    return "improve" if any(f"{cat} {OLD_MARKER}" in body for cat in IMPROVE_CATEGORIES) else "bug"
 
 
 def suggestion_applied(block: str, before: str | None, after: str | None) -> bool | None:

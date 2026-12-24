@@ -98,10 +98,42 @@ def test_summary_and_status():
         dropped=[DroppedComment(comment=comment(), reason="r")],
         latency_s=12,
     )
-    assert review_summary(result).startswith("**Redline** found 2 issues (most severe: critical).")
-    assert "1 weaker finding filtered out" in review_summary(result)
-    assert status_description(result) == "2 issues commented"
+    summary = review_summary(result, repo="octo/app", head="h" * 40, files_reviewed=3)
+    assert summary.startswith("### 🔍 Redline found 2 issues")
+    critical, minor = [line for line in summary.splitlines() if line.startswith("| 🔴") or line.startswith("| 🟡")]
+    assert critical.startswith("| 🔴 Critical") and minor.startswith("| 🟡 Minor")  # most severe first
+    assert f"(https://github.com/octo/app/blob/{'h' * 40}/stats.py#L3)" in critical
+    assert "<summary>Review details</summary>" in summary and "- Files reviewed: 3" in summary
+    assert "- Weaker findings filtered out: 1" in summary
+    assert status_description(result) == "2 issues · most severe: critical"
     assert status_description(ReviewResult(model="m")) == "No issues found"
+
+
+def test_comment_layout_and_markers():
+    from redline.github.format import is_redline_comment, mark_fixed
+
+    body = comment_body(comment(title="Loop reads past the end."))
+    assert body.splitlines()[0] == "🟠 **Major** · Bug"
+    assert "**Loop reads past the end**" in body  # no trailing full stop
+    assert "Confidence 95%" in body and body.endswith("<!-- redline:bug -->")
+    bot = {"type": "Bot"}
+    assert is_redline_comment({"user": bot, "body": body})
+    assert is_redline_comment({"user": bot, "body": "x\n\n<sub>bug · confidence 90% · Redline</sub>"})  # older comments
+    assert not is_redline_comment({"user": {"type": "User"}, "body": body})
+    fixed = mark_fixed(body, "abcdef1234")
+    assert "✅ **Fixed** in abcdef1" in fixed and fixed.rstrip().endswith("<!-- redline:bug -->")
+    assert mark_fixed(fixed, "abcdef1234") == fixed  # only noted once
+
+
+def test_description_risk_alert():
+    from redline.tools.describe import FileChange, PRDescription, render
+
+    d = PRDescription(
+        summary="Adds totals.", changes=[FileChange(path="a.py", summary="New.")], risk="high", risk_notes="Check X."
+    )
+    text = render(d, head="1234567890")
+    assert "> [!CAUTION]\n> **High risk.** Check X." in text
+    assert "<summary>Changes in 1 file</summary>" in text and "<sub>Updated for 1234567</sub>" in text
 
 
 # ---------------------------------------------------------------- webhooks

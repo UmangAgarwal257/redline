@@ -69,6 +69,9 @@ class GitHubClient:
                 break
         return out
 
+    def update_review_comment(self, repo: str, comment_id: int, body: str) -> dict:
+        return self._request("PATCH", f"/repos/{repo}/pulls/comments/{comment_id}", json={"body": body})
+
     def get_review_comment(self, repo: str, comment_id: int) -> dict:
         return self._request("GET", f"/repos/{repo}/pulls/comments/{comment_id}")
 

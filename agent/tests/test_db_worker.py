@@ -206,6 +206,11 @@ def test_opened_pr_gets_description_and_review(conn, playground):
     assert [b["state"] for b in fake.posted(head_sha) if b and "state" in b] == ["pending", "success"]
     job = conn.execute("SELECT status, error FROM jobs").fetchone()
     assert job["status"] == "done" and job["error"].startswith("describe: 1 files, risk medium; review: 1 comments")
+    assert "### ✨ Summary by Redline" in fake.body and "> [!WARNING]" in fake.body  # medium risk: a yellow alert
+    assert f"Updated for {head_sha[:7]}" in fake.body
+    assert inline["body"].startswith("🟠 **Major** · Bug") and "<!-- redline:bug -->" in inline["body"]
+    assert review_post["body"].startswith("### 🔍 Redline found 1 issue")
+    assert f"https://github.com/octo/app/blob/{head_sha}/stats.py#L3" in review_post["body"]
 
 
 def test_repo_config_turns_tools_off(conn, make_repo, tmp_path):
@@ -251,9 +256,10 @@ def test_new_push_reviews_only_new_commits(conn, playground):
     worker.run_once()
 
     note = conn.execute("SELECT error FROM jobs ORDER BY id DESC LIMIT 1").fetchone()["error"]
-    assert note.startswith(f"review (new commits since {first_head[:7]})")
+    assert f"review (new commits since {first_head[:7]})" in note
+    assert note.startswith("describe:")  # the description is refreshed on every push
     second_review = fake.posted("/reviews")[-1]
-    assert second_review["body"].startswith(f"**Redline** reviewed the new commits since `{first_head[:7]}`")
+    assert second_review["body"].startswith(f"### 🔍 Redline found 1 issue in the new commits since `{first_head[:7]}`")
 
 
 def test_ask_command_replies_in_conversation(conn, playground):
@@ -271,7 +277,9 @@ def test_ask_command_replies_in_conversation(conn, playground):
     )
     make_worker(conn, fake, clone_base).run_once()
     [reply] = fake.posted("/issues/1/comments")
-    assert reply["body"] == "> why +1?\n\nBecause `range(len(items) + 1)` goes one past the end."
+    assert reply["body"] == (
+        "> why +1?\n\nBecause `range(len(items) + 1)` goes one past the end.\n\n<sub>Answered by Redline · openai/gpt-4o-mini</sub>"
+    )
     assert fake.posted("/issues/comments/501/reactions") == [{"content": "eyes"}]
 
 
@@ -568,3 +576,35 @@ def test_sleeping_worker_wakes_for_a_new_job(conn, playground):
     thread.join(timeout=5)
     assert conn.execute("SELECT status FROM jobs").fetchone()["status"] == "done"
     assert not thread.is_alive()
+
+
+def test_comment_marked_fixed_when_its_suggestion_is_committed(conn, playground):
+    repo, clone_base, base_sha, first_head, fake = playground
+    worker = make_worker(conn, fake, clone_base)
+    db.enqueue(conn, 99, "octo/app", 1, first_head, base_sha, payload={"action": "opened"})
+    worker.run_once()
+    [posted] = fake.posted("/reviews")[-1]["comments"]
+    fake.review_comments = [
+        {
+            "id": 777,
+            "user": {"login": "redline-app[bot]", "type": "Bot"},
+            "path": "stats.py",
+            "line": 3,
+            "original_commit_id": first_head,
+            "body": posted["body"],
+        },
+    ]
+
+    # The author clicks "Commit suggestion": the next push contains Redline's fix (the PR's other change stays).
+    (repo / "stats.py").write_text(BASE + "\n\ndef count(items):\n    return len(items)\n")
+    subprocess.run(["git", "-C", str(repo), "commit", "-qam", "Apply suggestion"], check=True)
+    subprocess.run(["git", "-C", str(repo), "update-ref", "refs/pull/1/head", "pr"], check=True)
+    fixed_head = subprocess.run(["git", "-C", str(repo), "rev-parse", "pr"], capture_output=True, text=True).stdout.strip()
+    fake.head_sha = fixed_head
+    worker = make_worker(conn, fake, clone_base, {**CANNED, "comments": []})
+    db.enqueue(conn, 99, "octo/app", 1, fixed_head, base_sha, payload={"action": "synchronize"})
+    worker.run_once()
+
+    [edit] = [b for m, path, b in fake.calls if m == "PATCH" and path.endswith("/pulls/comments/777")]
+    assert f"✅ **Fixed** in {fixed_head[:7]}" in edit["body"] and edit["body"].rstrip().endswith("<!-- redline:bug -->")
+    assert "fixed: 1" in conn.execute("SELECT error FROM jobs ORDER BY id DESC LIMIT 1").fetchone()["error"]

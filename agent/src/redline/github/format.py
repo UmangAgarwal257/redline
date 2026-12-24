@@ -1,18 +1,56 @@
-"""Turn Redline's results into GitHub review payloads."""
+"""Turn Redline's results into what it posts on GitHub: review comments, the review summary, the check.
+
+Every comment Redline posts ends with a hidden marker (an HTML comment GitHub doesn't show),
+so later jobs can recognise their own comments and what kind they are.
+"""
 
 from redline.core.models import ReviewComment, ReviewResult
 
-SEVERITY_ICON = {"critical": "🔴", "major": "🟠", "minor": "🟡"}
+SEVERITY = {"critical": ("🔴", "Critical"), "major": ("🟠", "Major"), "minor": ("🟡", "Minor")}
+SEVERITY_ORDER = ["critical", "major", "minor"]
+CATEGORY = {
+    "bug": "Bug",
+    "security": "Security",
+    "concurrency": "Concurrency",
+    "error-handling": "Error handling",
+    "performance": "Performance",
+    "other": "Other",
+}
+
+BUG_MARKER = "<!-- redline:bug -->"
+IMPROVE_MARKER = "<!-- redline:improve -->"
+OLD_MARKER = "· Redline</sub>"  # footer of comments posted before the markers existed
+FOOTER = "Reply <code>/ask</code> with a question about this line · 👍 or 👎 helps Redline learn"
+
+
+def title_text(title: str) -> str:
+    """Titles read as headings: no trailing full stop."""
+    return title.strip().rstrip(".").strip()
+
+
+def suggestion_block(fix: str) -> list[str]:
+    # GitHub renders this as a diff with a "Commit suggestion" button. Four backticks,
+    # so a fix that itself contains ``` can't break out of the block.
+    return ["````suggestion", fix.rstrip("\n"), "````"]
 
 
 def comment_body(c: ReviewComment) -> str:
-    parts = [f"{SEVERITY_ICON[c.severity]} **{c.title}**", "", c.body]
+    icon, label = SEVERITY[c.severity]
+    parts = [f"{icon} **{label}** · {CATEGORY.get(c.category, c.category)}", "", f"**{title_text(c.title)}**", "", c.body.strip()]
     if c.suggested_fix is not None:
-        # GitHub renders this block as a diff with a "Commit suggestion" button.
-        # Four backticks, so a fix that itself contains ``` can't break the block.
-        parts += ["", "````suggestion", c.suggested_fix.rstrip("\n"), "````"]
-    parts += ["", f"<sub>{c.category} · confidence {c.confidence:.0%} · Redline</sub>"]
+        parts += ["", *suggestion_block(c.suggested_fix)]
+    parts += ["", f"<sub>Confidence {c.confidence:.0%} · {FOOTER}</sub>", "", BUG_MARKER]
     return "\n".join(parts)
+
+
+def mark_fixed(body: str, sha: str) -> str:
+    """The comment with a line saying the commit that applied its fix."""
+    note = f"✅ **Fixed** in {sha[:7]}"
+    if note in body:
+        return body
+    marker = BUG_MARKER if BUG_MARKER in body else None
+    head, tail = (body.rsplit(marker, 1)[0].rstrip(), marker) if marker else (body.rstrip(), "")
+    return f"{head}\n\n---\n{note}\n\n{tail}".rstrip() + "\n"
 
 
 def review_comments(result: ReviewResult) -> list[dict]:
@@ -26,20 +64,55 @@ def review_comments(result: ReviewResult) -> list[dict]:
     return out
 
 
-def review_summary(result: ReviewResult) -> str:
-    n = len(result.comments)
-    worst = min((c.severity for c in result.comments), key=["critical", "major", "minor"].index, default=None)
-    head = f"**Redline** found {n} issue{'s' if n != 1 else ''}" + (f" (most severe: {worst})." if worst else ".")
-    stats = f"{result.model} · {result.latency_s:.0f}s"
-    if result.dropped:
-        stats += f" · {len(result.dropped)} weaker finding{'s' if len(result.dropped) != 1 else ''} filtered out"
+def _issues(n: int) -> str:
+    return f"{n} issue{'s' if n != 1 else ''}"
+
+
+def review_summary(
+    result: ReviewResult,
+    *,
+    repo: str | None = None,
+    head: str | None = None,
+    since: str | None = None,
+    files_reviewed: int | None = None,
+) -> str:
+    """The body of the review: what was found and where, with run details folded away."""
+    comments = sorted(result.comments, key=lambda c: (SEVERITY_ORDER.index(c.severity), c.path, c.line))
+    scope = f" in the new commits since `{since[:7]}`" if since else ""
+    lines = [f"### 🔍 Redline found {_issues(len(comments))}{scope}", ""]
+
+    lines += ["| | Issue | Where |", "|---|---|---|"]
+    for c in comments:
+        icon, label = SEVERITY[c.severity]
+        where = f"`{c.path}:{c.line}`"
+        if repo and head:
+            where = f"[{where}](https://github.com/{repo}/blob/{head}/{c.path}#L{c.line})"
+        lines.append(f"| {icon} {label} | {title_text(c.title)} | {where} |")
+
     if result.skipped_files:
         n = len(result.skipped_files)
-        head += f"\n\nThis PR is very large, so the {n} lowest-priority file{'s were' if n != 1 else ' was'} not reviewed: "
-        head += ", ".join(f"`{p}`" for p in result.skipped_files[:10]) + (", ..." if n > 10 else "")
-    return f"{head}\n\n<sub>{stats}</sub>"
+        shown = ", ".join(f"`{p}`" for p in result.skipped_files[:10]) + (", …" if n > 10 else "")
+        were = "files were" if n != 1 else "file was"
+        note = f"> This pull request is very large, so the {n} lowest-priority {were} not reviewed: {shown}"
+        lines += ["", "> [!NOTE]", note]
+
+    details = [f"- Model: `{result.model}`"]
+    if files_reviewed is not None:
+        details.append(f"- Files reviewed: {files_reviewed}")
+    details.append(f"- Time: {result.latency_s:.0f} s" + (f" · Cost: ${result.cost_usd:.2f}" if result.cost_usd else ""))
+    if result.dropped:
+        details.append(f"- Weaker findings filtered out: {len(result.dropped)}")
+    lines += ["", "<details>", "<summary>Review details</summary>", "", *details, "", "</details>"]
+    return "\n".join(lines)
 
 
 def status_description(result: ReviewResult) -> str:
-    n = len(result.comments)
-    return "No issues found" if n == 0 else f"{n} issue{'s' if n != 1 else ''} commented"
+    if not result.comments:
+        return "No issues found"
+    worst = min((c.severity for c in result.comments), key=SEVERITY_ORDER.index)
+    return f"{_issues(len(result.comments))} · most severe: {SEVERITY[worst][1].lower()}"
+
+
+def is_redline_comment(c: dict) -> bool:
+    body = c.get("body") or ""
+    return c.get("user", {}).get("type") == "Bot" and (BUG_MARKER in body or IMPROVE_MARKER in body or OLD_MARKER in body)

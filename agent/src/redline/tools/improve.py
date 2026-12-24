@@ -77,10 +77,32 @@ def _keeps_original(s: Suggestion, fd: FileDiff | None) -> bool:
 ICON = {"readability": "📖", "simplification": "✂️", "performance": "⚡", "idiom": "🧩", "documentation": "📝"}
 
 
+LABEL = {
+    "readability": "Readability",
+    "simplification": "Simplification",
+    "performance": "Performance",
+    "idiom": "Idiom",
+    "documentation": "Documentation",
+}
+
+
 def comment_body(s: Suggestion) -> str:
-    return (
-        f"{ICON[s.category]} **{s.title}**\n\n{s.body}\n\n````suggestion\n{s.suggested_fix.rstrip()}\n````\n\n"
-        f"<sub>{s.category} · Redline</sub>"
+    from redline.github.format import FOOTER, IMPROVE_MARKER, suggestion_block, title_text
+
+    return "\n".join(
+        [
+            f"{ICON[s.category]} **{LABEL[s.category]}** · Suggestion",
+            "",
+            f"**{title_text(s.title)}**",
+            "",
+            s.body.strip(),
+            "",
+            *suggestion_block(s.suggested_fix),
+            "",
+            f"<sub>{FOOTER}</sub>",
+            "",
+            IMPROVE_MARKER,
+        ]
     )
 
 

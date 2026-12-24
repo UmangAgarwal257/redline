@@ -27,6 +27,7 @@ def run(llm: LLM, pr: PRContext, question: str, thread: dict | None = None) -> A
     return llm.structured(pr.messages(PROMPT, task), Answer)
 
 
-def render(question: str, a: Answer) -> str:
+def render(question: str, a: Answer, model: str | None = None) -> str:
     quoted = "\n".join(f"> {line}" for line in question.splitlines() or [""])
-    return f"{quoted}\n\n{a.answer}"
+    footer = f"\n\n<sub>Answered by Redline{f' · {model}' if model else ''}</sub>"
+    return f"{quoted}\n\n{a.answer.strip()}{footer}"

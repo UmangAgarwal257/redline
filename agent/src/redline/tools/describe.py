@@ -32,14 +32,35 @@ def run(llm: LLM, pr: PRContext) -> PRDescription:
     return llm.structured(pr.messages(PROMPT), PRDescription)
 
 
-def render(d: PRDescription) -> str:
-    rows = "\n".join(f"| `{c.path}` | {c.summary} |" for c in d.changes)
-    risk_icon = {"low": "🟢", "medium": "🟡", "high": "🔴"}[d.risk]
-    return (
-        f"{START}\n### Summary (by Redline)\n\n{d.summary}\n\n"
-        f"| File | Change |\n|---|---|\n{rows}\n\n"
-        f"**Risk:** {risk_icon} {d.risk} · {d.risk_notes}\n{END}"
-    )
+# GitHub alert boxes: red for high risk, yellow for medium, green for low.
+RISK_ALERT = {"high": "CAUTION", "medium": "WARNING", "low": "TIP"}
+
+
+def render(d: PRDescription, head: str | None = None) -> str:
+    rows = "\n".join(f"| `{c.path}` | {c.summary.strip()} |" for c in d.changes)
+    n = len(d.changes)
+    lines = [
+        START,
+        "### ✨ Summary by Redline",
+        "",
+        d.summary.strip(),
+        "",
+        f"> [!{RISK_ALERT[d.risk]}]",
+        f"> **{d.risk.capitalize()} risk.** {d.risk_notes.strip()}",
+        "",
+        "<details>",
+        f"<summary>Changes in {n} file{'s' if n != 1 else ''}</summary>",
+        "",
+        "| File | Change |",
+        "|---|---|",
+        rows,
+        "",
+        "</details>",
+    ]
+    if head:
+        lines += ["", f"<sub>Updated for {head[:7]}</sub>"]
+    lines.append(END)
+    return "\n".join(lines)
 
 
 def merge_into_body(body: str | None, section: str) -> str:

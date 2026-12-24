@@ -38,11 +38,19 @@ from redline.core.diff import load_diff, restrict_to_new_changes
 from redline.core.engine import ReviewConfig, review_files
 from redline.core.llm import LLM, LLMError
 from redline.core.models import ReviewResult
+from redline.feedback import SUGGESTION, comment_kind, suggestion_applied
 from redline.feedback import collect as collect_feedback
 from redline.github.auth import API, AppCredentials, InstallationTokens
 from redline.github.client import GitHubClient, GitHubError
 from redline.github.commands import help_text
-from redline.github.format import review_comments, review_summary, status_description
+from redline.github.format import (
+    comment_body,
+    is_redline_comment,
+    mark_fixed,
+    review_comments,
+    review_summary,
+    status_description,
+)
 from redline.tools import PRContext, ask, changelog, describe, improve, testgen
 
 log = logging.getLogger("redline.worker")
@@ -335,10 +343,14 @@ class _Run:
 
     def automatic(self, action: str) -> str:
         done = []
-        if action in ("opened", "ready_for_review", "reopened") and self.cfg.describe.auto:
+        pushed = action == "synchronize"
+        # Refreshed on every push too, so the description never describes a bug that's been fixed.
+        if self.cfg.describe.auto and (pushed or action in ("opened", "ready_for_review", "reopened")):
             done.append(self.describe())
         if self.cfg.review.auto:
-            done.append(self.review(incremental=action == "synchronize"))
+            if pushed:
+                done.append(self.mark_fixed())
+            done.append(self.review(incremental=pushed))
         return "; ".join(done) or "nothing enabled in .redline.toml"
 
     # --------------------------------------------------------------- commands
@@ -378,7 +390,7 @@ class _Run:
         )
         self.gh.set_status(self.job.repo, self.head, "pending", "Reviewing…")
         result = review_files(files, config, self.llm, repo=self.co.workdir, head=self.head)
-        review_id = self._post_review(result, since)
+        review_id = self._post_review(result, since, files_reviewed=len(files))
         db.save_review(self.w.conn, self.job, result, review_id, head_sha=self.head)
         status = status_description(result)
         if self.cfg.warnings:
@@ -397,17 +409,13 @@ class _Run:
         new = load_diff(self.co.workdir, last, self.head, base_is_merge_base=True)
         return restrict_to_new_changes(self.files, new), last
 
-    def _post_review(self, result: ReviewResult, since: str | None) -> int | None:
+    def _post_review(self, result: ReviewResult, since: str | None, files_reviewed: int | None = None) -> int | None:
         if not result.comments:
             return None
-        summary = review_summary(result)
+        summary = review_summary(result, repo=self.job.repo, head=self.head, since=since, files_reviewed=files_reviewed)
         if self.cfg.warnings:
-            summary += "\n\n**Problems in `.redline.toml`** (defaults used instead):\n" + "\n".join(
-                f"- {w}" for w in self.cfg.warnings
-            )
-        if since:
-            summary = summary.replace(
-                "**Redline** found", f"**Redline** reviewed the new commits since `{since[:7]}` and found", 1
+            summary += "\n\n> [!WARNING]\n> **Problems in `.redline.toml`** (defaults used instead):\n" + "\n".join(
+                f"> - {w}" for w in self.cfg.warnings
             )
         try:
             return self.gh.create_review(self.job.repo, self.job.pr_number, self.head, summary, review_comments(result))["id"]
@@ -415,12 +423,31 @@ class _Run:
             if "422" not in str(exc):
                 raise
             log.warning("job %s: inline comments rejected, posting as one comment: %s", self.job.id, exc)
-            listing = "\n\n".join(f"**{c.path}:{c.line}** · {c.title}\n\n{c.body}" for c in result.comments)
+            listing = "\n\n---\n\n".join(f"`{c.path}:{c.line}`\n\n{comment_body(c)}" for c in result.comments)
             return self.gh.create_review(self.job.repo, self.job.pr_number, self.head, summary + "\n\n" + listing, [])["id"]
+
+    def mark_fixed(self) -> str:
+        """Note "Fixed in <commit>" on Redline's comments whose suggested fix is now in the PR."""
+        try:
+            comments = self.gh.list_review_comments(self.job.repo, self.job.pr_number)
+        except GitHubError:
+            return "fixed: unknown"
+        marked = 0
+        for c in comments:
+            body = c.get("body") or ""
+            if not is_redline_comment(c) or comment_kind(body) != "bug" or "✅ **Fixed**" in body:
+                continue
+            match, reviewed = SUGGESTION.search(body), c.get("original_commit_id")
+            if not match or not reviewed:
+                continue
+            if suggestion_applied(match.group(1), self.co.read(reviewed, c["path"]), self.co.read(self.head, c["path"])):
+                self.gh.update_review_comment(self.job.repo, c["id"], mark_fixed(body, self.head))
+                marked += 1
+        return f"fixed: {marked}"
 
     def describe(self) -> str:
         d = describe.run(self.llm, self.pr_context())
-        body = describe.merge_into_body(self.pr.get("body"), describe.render(d))
+        body = describe.merge_into_body(self.pr.get("body"), describe.render(d, head=self.head))
         self.gh.update_pull(self.job.repo, self.job.pr_number, body=body)
         return f"describe: {len(d.changes)} files, risk {d.risk}"
 
@@ -435,7 +462,7 @@ class _Run:
             except GitHubError:
                 pass
         answer = ask.run(self.llm, self.pr_context(), question, thread)
-        self.w._reply(self.gh, self.job, ask.render(question, answer))
+        self.w._reply(self.gh, self.job, ask.render(question, answer, model=self.llm.model))
         return "ask: answered"
 
     def improve(self, docs: bool) -> str:
@@ -445,7 +472,7 @@ class _Run:
             self.w._reply(self.gh, self.job, f"Redline has no {label}s for this PR.")
             return f"{'docs' if docs else 'improve'}: none"
         n = len(suggestions)
-        body = f"**Redline** suggests {n} {label}{'s' if n != 1 else ''}. Each one can be committed with one click."
+        body = f"### 💡 Redline suggests {n} {label}{'s' if n != 1 else ''}\n\nEach one can be committed with one click."
         self.gh.create_review(self.job.repo, self.job.pr_number, self.head, body, improve.review_comments(suggestions))
         return f"{'docs' if docs else 'improve'}: {n} suggestions"
 
@@ -457,10 +484,8 @@ class _Run:
             return set()
         lines = set()
         for c in comments:
-            if c.get("user", {}).get("type") != "Bot" or "· Redline</sub>" not in (c.get("body") or ""):
-                continue
-            if any(f"{cat} · Redline</sub>" in c["body"] for cat in improve.ICON):
-                continue  # an earlier /improve suggestion, not a bug comment
+            if not is_redline_comment(c) or comment_kind(c["body"]) != "bug":
+                continue  # not Redline's, or an earlier /improve suggestion rather than a bug comment
             end = c.get("line") or c.get("original_line")
             start = c.get("start_line") or end
             if end:

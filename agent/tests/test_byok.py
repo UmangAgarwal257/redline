@@ -71,6 +71,10 @@ def test_spend_cap_only_tracks_the_servers_own_key(tmp_path):
 
 def test_feedback_helpers():
     bug = {"user": {"type": "Bot"}, "body": "🟠 **Off by one**\n\nx\n\n<sub>bug · confidence 90% · Redline</sub>"}
+    new_bug = {"user": {"type": "Bot"}, "body": "🟠 **Major** · Bug\n\nx\n\n<!-- redline:bug -->"}
+    new_improve = {"user": {"type": "Bot"}, "body": "📖 **Readability** · Suggestion\n\n<!-- redline:improve -->"}
+    assert is_redline_comment(new_bug) and comment_kind(new_bug["body"]) == "bug"
+    assert is_redline_comment(new_improve) and comment_kind(new_improve["body"]) == "improve"
     improve = {"user": {"type": "Bot"}, "body": "📖 **Rename**\n\n<sub>readability · Redline</sub>"}
     human = {"user": {"type": "User"}, "body": "<sub>bug · confidence 90% · Redline</sub>"}
     assert is_redline_comment(bug) and is_redline_comment(improve) and not is_redline_comment(human)
