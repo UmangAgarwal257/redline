@@ -1,0 +1,21 @@
+name: Keep Redline awake
+
+# Render's free plan sleeps a service after 15 minutes without traffic, and GitHub's
+# webhooks time out before it wakes up. A ping every 10 minutes keeps it awake (one
+# always-on service fits in Render's 750 free hours a month). Set the repository
+# variable REDLINE_URL to the service's address to turn this on.
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    if: vars.REDLINE_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping
+        run: curl --fail --silent --show-error --max-time 90 --retry 2 "${{ vars.REDLINE_URL }}/healthz"

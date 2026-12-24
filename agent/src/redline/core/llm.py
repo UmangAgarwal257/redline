@@ -186,7 +186,7 @@ class LLM:
         *,
         api_key: str | None = None,
         rpm: int | None = None,
-        cache: bool = True,
+        cache: bool | None = None,
         cache_dir: Path = DEFAULT_CACHE_DIR,
         mode: instructor.Mode | None = None,
         retries: int = 5,
@@ -198,6 +198,9 @@ class LLM:
         self.api_key = api_key
         self.usage = Usage()
         self.limiter = RateLimiter.for_model(model, rpm if rpm is not None else _env_int("REDLINE_RPM"))
+        if cache is None:
+            # A hosted Redline sets REDLINE_CACHE=off: it shouldn't keep copies of other people's code on disk.
+            cache = os.environ.get("REDLINE_CACHE", "on").strip().lower() not in ("off", "0", "false", "no")
         self.cache = diskcache.Cache(str(cache_dir)) if cache else None
         # Claude 5.5+ rejects forced tool use, which JSON mode turns into for Anthropic, so ask for JSON in the text.
         if mode is None:

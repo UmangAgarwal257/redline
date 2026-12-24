@@ -527,3 +527,44 @@ def test_dashboard_schema_matches_the_database(conn):
             for r in conn.execute("SELECT column_name FROM information_schema.columns WHERE table_name = %s", (table,)).fetchall()
         }
         assert wanted <= found, f"{table}: dashboard uses columns the database lacks: {sorted(wanted - found)}"
+
+
+# ------------------------------------------------------ hosting on a free plan
+
+
+def test_connection_reconnects_after_the_server_drops_it(conn):
+    other = db.connect(TEST_DB)
+    pid = other.execute("SELECT pg_backend_pid() AS pid").fetchone()["pid"]
+    conn.execute("SELECT pg_terminate_backend(%s)", (pid,))  # what a paused Neon database does to idle connections
+    assert other.execute("SELECT 1 AS one").fetchone() == {"one": 1}
+    other.close()
+
+
+def test_seconds_until_next_job(conn):
+    assert db.seconds_until_next_job(conn) is None
+    db.enqueue(conn, 1, "o/r", 1, "a", "b")
+    assert db.seconds_until_next_job(conn) == 0.0
+    conn.execute("UPDATE jobs SET run_after = now() + interval '90 seconds'")
+    assert 80 < db.seconds_until_next_job(conn) <= 90
+
+
+def test_sleeping_worker_wakes_for_a_new_job(conn, playground):
+    import threading
+    import time
+
+    repo, clone_base, base_sha, head_sha, fake = playground
+    worker = make_worker(conn, fake, clone_base)
+    wake = threading.Event()
+    thread = threading.Thread(target=worker.run_forever, kwargs={"wake": wake, "handle_signals": False}, daemon=True)
+    thread.start()
+    time.sleep(0.3)  # idle with nothing queued: asleep until woken (no polling)
+    db.enqueue(db.connect(TEST_DB), 99, "octo/app", 1, head_sha, base_sha, payload={"action": "opened"})
+    wake.set()
+    for _ in range(100):
+        if conn.execute("SELECT status FROM jobs").fetchone()["status"] == "done":
+            break
+        time.sleep(0.1)
+    worker.stop()
+    thread.join(timeout=5)
+    assert conn.execute("SELECT status FROM jobs").fetchone()["status"] == "done"
+    assert not thread.is_alive()

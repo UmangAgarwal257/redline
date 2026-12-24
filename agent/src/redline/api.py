@@ -18,7 +18,9 @@ def create_app(
     webhook_secret: str | None = None,
     enqueue: Callable[[Task], int | None] | None = None,
     forget_installation: Callable[[int], object] | None = None,
+    on_queued: Callable[[], object] | None = None,
 ) -> FastAPI:
+    """The webhook app. `on_queued` is called after a job is queued (the combined server uses it to wake its worker)."""
     secret = webhook_secret or os.environ.get("GITHUB_WEBHOOK_SECRET")
     if not secret:
         raise RuntimeError("Set GITHUB_WEBHOOK_SECRET.")
@@ -71,6 +73,8 @@ def create_app(
         if task is None:
             return {"ok": True, "queued": False}
         job_id = enqueue(task)
+        if job_id is not None and on_queued is not None:
+            on_queued()
         return {"ok": True, "queued": job_id is not None, "job_id": job_id}
 
     return app

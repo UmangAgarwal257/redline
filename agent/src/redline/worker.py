@@ -23,11 +23,13 @@ import os
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
 
 import httpx
+import psycopg
 
 from redline import crypto, db, installations, sandbox
 from redline.config import RepoConfig, parse_config
@@ -168,15 +170,45 @@ class Worker:
 
     # ------------------------------------------------------------------ loop
 
-    def run_forever(self, idle_sleep: float = 2.0) -> None:
-        signal.signal(signal.SIGTERM, lambda *_: setattr(self, "stopping", True))
-        signal.signal(signal.SIGINT, lambda *_: setattr(self, "stopping", True))
+    def run_forever(
+        self,
+        idle_sleep: float = 2.0,
+        *,
+        wake: threading.Event | None = None,
+        max_idle: float = 6 * 3600,
+        handle_signals: bool = True,
+    ) -> None:
+        """Work through the queue until stopped.
+
+        Without `wake`, an idle worker checks the queue every `idle_sleep` seconds. With it (the
+        webhook server sets it when it queues a job), an idle worker sleeps until woken or until
+        the next retry is due, so a database that pauses when idle (Neon's free plan) can pause.
+        """
+        if handle_signals:  # only possible on the main thread
+            signal.signal(signal.SIGTERM, lambda *_: self.stop())
+            signal.signal(signal.SIGINT, lambda *_: self.stop())
+        self._wake = wake
         db.recover_stuck(self.conn)
         log.info("worker started")
         while not self.stopping:
-            if not self.run_once():
-                time.sleep(idle_sleep)
+            try:
+                if self.run_once():
+                    continue
+                if wake is None:
+                    time.sleep(idle_sleep)
+                    continue
+                due = db.seconds_until_next_job(self.conn)
+                wake.wait(max_idle if due is None else min(max(due, 0.5), max_idle))
+                wake.clear()
+            except psycopg.OperationalError as exc:
+                log.warning("database unavailable, retrying in 30s: %s", exc)
+                time.sleep(30)
         log.info("worker stopped")
+
+    def stop(self) -> None:
+        self.stopping = True
+        if getattr(self, "_wake", None) is not None:
+            self._wake.set()
 
     def run_once(self) -> bool:
         job = db.claim(self.conn)

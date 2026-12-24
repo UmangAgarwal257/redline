@@ -127,3 +127,10 @@ def test_claude_calls_skip_temperature_and_forced_tools():
     other = LLM("gemini/gemini-3.5-flash-lite", cache=False)
     assert other._model_params(0.0) == {"temperature": 0.0}
     assert known_price("anthropic/claude-sonnet-5-6") and known_price("claude-opus-5-6")
+
+
+def test_disk_cache_can_be_turned_off_for_hosting(tmp_path, monkeypatch):
+    monkeypatch.setenv("REDLINE_CACHE", "off")
+    assert LLM("openai/gpt-4o-mini", cache_dir=tmp_path).cache is None
+    monkeypatch.delenv("REDLINE_CACHE")
+    assert LLM("openai/gpt-4o-mini", cache_dir=tmp_path).cache is not None
