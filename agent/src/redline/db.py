@@ -66,6 +66,27 @@ CREATE TABLE IF NOT EXISTS installations (
     updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- What every job's model calls cost (descriptions, reviews, /ask, /test, ...), billed to the
+-- installation's own key. Reviews also keep their own cost; this is the complete total.
+CREATE TABLE IF NOT EXISTS model_usage (
+    id              BIGSERIAL PRIMARY KEY,
+    job_id          BIGINT      NOT NULL REFERENCES jobs(id),
+    installation_id BIGINT      NOT NULL,
+    repo            TEXT        NOT NULL,
+    pr_number       INTEGER     NOT NULL,
+    what            TEXT        NOT NULL,  -- opened, synchronize, ask, test, ...
+    model           TEXT        NOT NULL,
+    calls           INTEGER     NOT NULL,
+    cost_usd        DOUBLE PRECISION NOT NULL,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS model_usage_installation ON model_usage (installation_id, created_at);
+-- Once: jobs from before model_usage existed count with their recorded review cost.
+INSERT INTO model_usage (job_id, installation_id, repo, pr_number, what, model, calls, cost_usd, created_at)
+SELECT r.job_id, j.installation_id, r.repo, r.pr_number, r.tool, r.model, r.calls, r.cost_usd, r.created_at
+FROM reviews r JOIN jobs j ON j.id = r.job_id
+WHERE NOT EXISTS (SELECT 1 FROM model_usage u WHERE u.job_id = r.job_id);
+
 -- Feedback on Redline's inline comments, collected when a PR closes
 -- (GitHub sends no webhook for reactions).
 CREATE TABLE IF NOT EXISTS comment_feedback (
@@ -323,3 +344,11 @@ def feedback_summary(conn, installation_id: int | None = None) -> list[dict]:
            GROUP BY 1, 2 ORDER BY 1, 2""",
         {"inst": installation_id},
     ).fetchall()
+
+
+def save_usage(conn, job: Job, what: str, model: str, calls: int, cost_usd: float) -> None:
+    conn.execute(
+        """INSERT INTO model_usage (job_id, installation_id, repo, pr_number, what, model, calls, cost_usd)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+        (job.id, job.installation_id, job.repo, job.pr_number, what, model, calls, cost_usd),
+    )

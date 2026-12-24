@@ -274,10 +274,15 @@ class Worker:
             if not files:
                 raise Skip("no reviewable changes")
             run = _Run(self, gh, job, pr, head, co, cfg, files, review_config)
-
-            if job.kind == "pr_event":
-                return run.automatic(job.payload.get("action", ""))
-            return run.command(command, job.payload.get("args", ""))
+            try:
+                if job.kind == "pr_event":
+                    return run.automatic(job.payload.get("action", ""))
+                return run.command(command, job.payload.get("args", ""))
+            finally:
+                # Every model call is billed to the account's key, even when a later GitHub step fails.
+                if run.llm.usage.calls:
+                    what = command or job.payload.get("action") or job.kind
+                    db.save_usage(self.conn, job, what, run.llm.model, run.llm.usage.calls, run.llm.usage.cost_usd)
 
     # ----------------------------------------------------------------- helpers
 

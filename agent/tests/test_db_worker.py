@@ -41,7 +41,7 @@ pytestmark = pytest.mark.skipif(not _reachable(), reason="test Postgres not runn
 @pytest.fixture
 def conn():
     c = db.connect(TEST_DB)
-    c.execute("DROP TABLE IF EXISTS reviews, jobs, installations, comment_feedback")
+    c.execute("DROP TABLE IF EXISTS model_usage, reviews, jobs, installations, comment_feedback")
     db.init_schema(c)
     yield c
     c.close()
@@ -649,3 +649,38 @@ def test_test_command_never_targets_a_test_file(conn, make_repo, tmp_path, monke
     make_worker(conn, fake, clone_base).run_once()
     note = conn.execute("SELECT error FROM jobs").fetchone()["error"]
     assert "test_test_" not in note and "tests/test_stats" in note  # tests for stats.py, not for the test file
+
+
+def test_every_job_records_what_its_model_calls_cost(conn, playground):
+    repo, clone_base, base_sha, head_sha, fake = playground
+    db.enqueue(conn, 99, "octo/app", 1, head_sha, base_sha, payload={"action": "opened"})
+    db.enqueue(
+        conn,
+        99,
+        "octo/app",
+        1,
+        head_sha,
+        base_sha,
+        kind="command",
+        payload={"command": "ask", "args": "why?", "comment_id": 505, "source": "issue_comment"},
+        dedupe_key="505",
+    )
+    worker = make_worker(conn, fake, clone_base)
+    worker.run_once()
+    worker.run_once()
+    rows = conn.execute("SELECT what, calls FROM model_usage ORDER BY id").fetchall()
+    assert rows == [{"what": "opened", "calls": 2}, {"what": "ask", "calls": 1}]  # description + review, then the answer
+    review = conn.execute("SELECT calls FROM reviews").fetchone()
+    assert review["calls"] == 1  # the review counts its own call, not the description's
+
+
+def test_past_review_costs_are_copied_into_usage_once(conn):
+    job_id = db.enqueue(conn, 7, "o/r", 3, "h", "b")
+    conn.execute(
+        """INSERT INTO reviews (job_id, repo, pr_number, head_sha, model, comments, dropped, calls, cost_usd, latency_s)
+           VALUES (%s, 'o/r', 3, 'h', 'm', '[]', '[]', 2, 0.25, 1)""",
+        (job_id,),
+    )
+    db.init_schema(conn)
+    db.init_schema(conn)  # runs on every start: must not copy twice
+    assert conn.execute("SELECT count(*) AS n, sum(cost_usd) AS usd FROM model_usage").fetchone() == {"n": 1, "usd": 0.25}

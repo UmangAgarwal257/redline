@@ -1,6 +1,7 @@
 """Runs a full review. The GitHub worker and the eval harness both call `review()`,
 so the eval numbers describe exactly what users get."""
 
+import dataclasses
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -43,6 +44,8 @@ def review_files(
     head: str | None = None,
 ) -> ReviewResult:
     llm = llm or LLM(config.model, api_key=config.api_key, extra=config.llm_kwargs)
+    # The LLM may be shared by a whole job (a description is written first), so count only this review's calls.
+    before = dataclasses.replace(llm.usage)
     result = ReviewResult(model=config.model)
     candidates = []
 
@@ -64,8 +67,8 @@ def review_files(
     final, dropped = apply_limits(candidates, files, config.min_confidence, config.max_comments)
     result.comments = sorted(final, key=lambda c: (c.path, c.line))
     result.dropped.extend(dropped)
-    result.calls = llm.usage.calls
-    result.cached_calls = llm.usage.cached_calls
-    result.cost_usd = llm.usage.cost_usd
-    result.latency_s = llm.usage.latency_s
+    result.calls = llm.usage.calls - before.calls
+    result.cached_calls = llm.usage.cached_calls - before.cached_calls
+    result.cost_usd = llm.usage.cost_usd - before.cost_usd
+    result.latency_s = llm.usage.latency_s - before.latency_s
     return result
