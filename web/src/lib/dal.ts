@@ -8,7 +8,7 @@ import { db } from "./db";
 import { canManage, GitHubError, listAccessibleRepos, listInstallations, type Installation } from "./github";
 import { listModels } from "./key-check";
 import { MODEL_NOTES, providerById } from "./providers";
-import { commentFeedback, installations, jobs, reviews } from "./schema";
+import { commentFeedback, installations, jobs, modelUsage, reviews } from "./schema";
 import { decryptKey } from "./secrets";
 import { readSession, type Session } from "./session";
 
@@ -82,7 +82,7 @@ export const getActivity = cache(async (installationId: number) => {
   const visible = and(eq(jobs.installationId, installationId), inArray(reviews.repo, account.repos), eq(reviews.tool, "review"));
   const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
 
-  const [recent, [totals], feedback] = await Promise.all([
+  const [recent, [totals], [spend], feedback] = await Promise.all([
     db()
       .select({
         id: reviews.id,
@@ -103,11 +103,21 @@ export const getActivity = cache(async (installationId: number) => {
       .select({
         reviews: sql<number>`count(*)`.mapWith(Number),
         comments: sql<number>`coalesce(sum(jsonb_array_length(${reviews.comments})), 0)`.mapWith(Number),
-        costUsd: sql<number>`coalesce(sum(${reviews.costUsd}), 0)`.mapWith(Number),
       })
       .from(reviews)
       .innerJoin(jobs, eq(jobs.id, reviews.jobId))
       .where(and(visible, gte(reviews.createdAt, since))),
+    // Everything billed to the key, not just reviews: descriptions, /ask, /test and the rest.
+    db()
+      .select({ costUsd: sql<number>`coalesce(sum(${modelUsage.costUsd}), 0)`.mapWith(Number) })
+      .from(modelUsage)
+      .where(
+        and(
+          eq(modelUsage.installationId, installationId),
+          inArray(modelUsage.repo, account.repos),
+          gte(modelUsage.createdAt, since),
+        ),
+      ),
     db()
       .select({
         comments: sql<number>`count(*)`.mapWith(Number),
@@ -119,7 +129,7 @@ export const getActivity = cache(async (installationId: number) => {
       .from(commentFeedback)
       .where(and(eq(commentFeedback.installationId, installationId), inArray(commentFeedback.repo, account.repos))),
   ]);
-  return { recent: recent as ActivityRow[], last30Days: totals, feedback: feedback[0] };
+  return { recent: recent as ActivityRow[], last30Days: { ...totals, costUsd: spend.costUsd }, feedback: feedback[0] };
 });
 
 export type ModelChoices =

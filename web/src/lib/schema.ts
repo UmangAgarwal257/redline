@@ -29,6 +29,20 @@ export const reviews = pgTable("reviews", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
 });
 
+/** What every job's model calls cost: descriptions, reviews, /ask, /test and the rest. */
+export const modelUsage = pgTable("model_usage", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  jobId: bigint("job_id", { mode: "number" }).notNull(),
+  installationId: bigint("installation_id", { mode: "number" }).notNull(),
+  repo: text("repo").notNull(),
+  prNumber: integer("pr_number").notNull(),
+  what: text("what").notNull(),
+  model: text("model").notNull(),
+  calls: integer("calls").notNull(),
+  costUsd: doublePrecision("cost_usd").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+});
+
 export const installations = pgTable("installations", {
   installationId: bigint("installation_id", { mode: "number" }).primaryKey(),
   account: text("account").notNull(),
