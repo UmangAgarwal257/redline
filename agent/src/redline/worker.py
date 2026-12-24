@@ -36,6 +36,7 @@ from redline.config import RepoConfig, parse_config
 from redline.core.context import gather_context
 from redline.core.diff import load_diff, restrict_to_new_changes
 from redline.core.engine import ReviewConfig, review_files
+from redline.core.lang import is_test_path
 from redline.core.llm import LLM, LLMError
 from redline.core.models import ReviewResult
 from redline.feedback import SUGGESTION, comment_kind, suggestion_applied
@@ -391,6 +392,15 @@ class _Run:
         self.gh.set_status(self.job.repo, self.head, "pending", "Reviewing…")
         result = review_files(files, config, self.llm, repo=self.co.workdir, head=self.head)
         review_id = self._post_review(result, since, files_reviewed=len(files))
+        if not result.comments and self.job.kind == "command":
+            # Automatic reviews stay quiet when there's nothing to say; a /review someone typed gets an answer.
+            n = len(files)
+            self.w._reply(
+                self.gh,
+                self.job,
+                f"### 🔍 Redline found no issues\n\nReviewed {n} file{'s' if n != 1 else ''} in this pull request."
+                f"\n\n<sub>{self.llm.model} · {result.latency_s:.0f} s</sub>",
+            )
         db.save_review(self.w.conn, self.job, result, review_id, head_sha=self.head)
         status = status_description(result)
         if self.cfg.warnings:
@@ -499,9 +509,10 @@ class _Run:
         return f"changelog: {entry.section}"
 
     def test(self) -> str:
-        coded = [f for f in self.files if f.language]
+        # Tests are for the code the PR changes, never for its test files.
+        coded = [f for f in self.files if f.language and not is_test_path(f.path)]
         if not coded:
-            self.w._reply(self.gh, self.job, "Redline found no source files in a supported language to test.")
+            self.w._reply(self.gh, self.job, "Redline found no changed source files in a supported language to write tests for.")
             return "test: no supported files"
         target = max(coded, key=lambda f: len(f.added_lines))  # the file the PR changes most
         lang = target.language if target.language != "tsx" else "typescript"

@@ -608,3 +608,44 @@ def test_comment_marked_fixed_when_its_suggestion_is_committed(conn, playground)
     [edit] = [b for m, path, b in fake.calls if m == "PATCH" and path.endswith("/pulls/comments/777")]
     assert f"✅ **Fixed** in {fixed_head[:7]}" in edit["body"] and edit["body"].rstrip().endswith("<!-- redline:bug -->")
     assert "fixed: 1" in conn.execute("SELECT error FROM jobs ORDER BY id DESC LIMIT 1").fetchone()["error"]
+
+
+def test_review_command_says_so_when_nothing_is_found(conn, playground):
+    repo, clone_base, base_sha, head_sha, fake = playground
+    db.enqueue(
+        conn,
+        99,
+        "octo/app",
+        1,
+        head_sha,
+        base_sha,
+        kind="command",
+        payload={"command": "review", "args": "", "comment_id": 503, "source": "issue_comment"},
+        dedupe_key="503",
+    )
+    make_worker(conn, fake, clone_base, {**CANNED, "comments": []}).run_once()
+    assert fake.posted("/reviews") == []
+    [reply] = fake.posted("/issues/1/comments")
+    assert reply["body"].startswith("### 🔍 Redline found no issues\n\nReviewed 1 file in this pull request.")
+
+
+def test_test_command_never_targets_a_test_file(conn, make_repo, tmp_path, monkeypatch):
+    monkeypatch.delenv("REDLINE_SANDBOX", raising=False)
+    big_test = "def test_a():\n" + "".join(f"    assert {i} == {i}\n" for i in range(40))
+    repo, _, _ = make_repo({"stats.py": BASE}, {"stats.py": HEAD, "tests/test_stats.py": big_test})
+    clone_base, base_sha, head_sha = serve_as_github(repo, tmp_path)
+    fake = FakeGitHub(head_sha, base_sha)
+    db.enqueue(
+        conn,
+        99,
+        "octo/app",
+        1,
+        head_sha,
+        base_sha,
+        kind="command",
+        payload={"command": "test", "args": "", "comment_id": 504, "source": "issue_comment"},
+        dedupe_key="504",
+    )
+    make_worker(conn, fake, clone_base).run_once()
+    note = conn.execute("SELECT error FROM jobs").fetchone()["error"]
+    assert "test_test_" not in note and "tests/test_stats" in note  # tests for stats.py, not for the test file
