@@ -1,8 +1,7 @@
 # How accurate is Redline?
 
 **Short answer:** with Claude Sonnet 5.6, Redline caught 81% of real bugs and 88% of planted bugs, and 94%
-of its comments pointed at a real problem. It raised a false alarm on 1 of 35 bug-free pull requests, and
-that one comment turned out to be a real bug nobody had noticed. A review cost about 1 cent.
+of its comments pointed at a real problem. It raised a false alarm on 1 of 35 bug-free pull requests. A review cost about 1 cent.
 
 ## Results
 
@@ -13,13 +12,9 @@ that one comment turned out to be a real bug nobody had noticed. A review cost a
 | Real bugs caught | **81%** of 59 |
 | Planted bugs caught | **88%** of 105 |
 | Comments that point at a real problem | **94%** |
-| Bug-free PRs with a false alarm | **1 of 35*** |
+| Bug-free PRs with a false alarm | **1 of 35** |
 | Cost per pull request | **$0.012** |
 | Typical time per review | **16 seconds** |
-
-\* That comment found a real, previously unreported bug in the Rust library
-[bytes](https://github.com/tokio-rs/bytes) (arguments passed in the wrong order, so an error message was
-backwards). By our own rule it still counts as a false alarm.
 
 **The model matters, and Redline works with any of them.** On the same 91 pull requests:
 
