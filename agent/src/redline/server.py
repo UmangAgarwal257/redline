@@ -9,7 +9,10 @@ while the service was asleep or restarting.
 import logging
 import os
 import threading
+import time
 from datetime import timedelta
+
+import httpx
 
 from redline import db, installations
 from redline.api import create_app
@@ -22,8 +25,21 @@ log = logging.getLogger("redline.server")
 REDELIVER_EVERY = 15 * 60  # seconds
 
 
-def _redeliver_loop(creds: AppCredentials, stop: threading.Event) -> None:
-    stop.wait(20)  # let the server start listening before GitHub resends anything to it
+def _wait_until_listening(port: int, stop: threading.Event, timeout: float = 120) -> None:
+    """Return once this process answers /healthz, so resent webhooks aren't sent before it can take them."""
+    deadline = time.monotonic() + timeout
+    while not stop.is_set() and time.monotonic() < deadline:
+        try:
+            if httpx.get(f"http://127.0.0.1:{port}/healthz", timeout=1).status_code == 200:
+                return
+        except httpx.HTTPError:
+            pass
+        stop.wait(0.5)
+
+
+def _redeliver_loop(creds: AppCredentials, port: int, stop: threading.Event) -> None:
+    # Right after a wake-up: the webhook that woke the service timed out at GitHub, so resend it now.
+    _wait_until_listening(port, stop)
     while not stop.is_set():
         try:
             if n := redeliver_missed(creds, window=timedelta(hours=6)):
@@ -50,7 +66,7 @@ def main(host: str = "0.0.0.0", port: int | None = None) -> None:
 
     threads = [
         threading.Thread(target=worker.run_forever, kwargs={"wake": wake, "handle_signals": False}, name="worker", daemon=True),
-        threading.Thread(target=_redeliver_loop, args=(creds, stop), name="redeliver", daemon=True),
+        threading.Thread(target=_redeliver_loop, args=(creds, port, stop), name="redeliver", daemon=True),
     ]
     for t in threads:
         t.start()
