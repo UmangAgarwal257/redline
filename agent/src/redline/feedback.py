@@ -33,7 +33,7 @@ def suggestion_applied(block: str, before: str | None, after: str | None) -> boo
     def contains(text: str) -> bool:
         file_lines = [line.rstrip() for line in text.splitlines()]
         n = len(lines)
-        return any(file_lines[i : i + n] == lines for i in range(len(file_lines) - n + 1))
+        return any(file_lines[i : i + n] == lines for i in range(len(file_lines) - n))
 
     return contains(after) and not contains(before)
 
