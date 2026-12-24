@@ -4,6 +4,7 @@ services:
     name: redline
     runtime: docker
     plan: free
+    region: virginia # same region as the Neon database (AWS US East 1)
     dockerfilePath: ./Dockerfile
     healthCheckPath: /healthz
     autoDeploy: true
