@@ -6,7 +6,10 @@ import { cache } from "react";
 
 import { db } from "./db";
 import { canManage, GitHubError, listAccessibleRepos, listInstallations, type Installation } from "./github";
+import { listModels } from "./key-check";
+import { MODEL_NOTES, providerById } from "./providers";
 import { commentFeedback, installations, jobs, reviews } from "./schema";
+import { decryptKey } from "./secrets";
 import { readSession, type Session } from "./session";
 
 /**
@@ -117,4 +120,35 @@ export const getActivity = cache(async (installationId: number) => {
       .where(and(eq(commentFeedback.installationId, installationId), inArray(commentFeedback.repo, account.repos))),
   ]);
   return { recent: recent as ActivityRow[], last30Days: totals, feedback: feedback[0] };
+});
+
+export type ModelChoices =
+  | { ok: true; provider: string; current: string; suggested: { id: string; note: string }[]; others: string[] }
+  | { ok: false; message: string };
+
+/**
+ * Models the account's stored key can switch between, without pasting the key again.
+ * The key is decrypted here on the server to ask the provider; it never reaches the browser.
+ */
+export const getModelChoices = cache(async (installationId: number): Promise<ModelChoices | null> => {
+  const account = await getAccount(installationId);
+  if (!account?.canManage || !account.hasOwnKey || !account.model) return null;
+  const [row] = await db()
+    .select({ key: installations.apiKeyEncrypted })
+    .from(installations)
+    .where(eq(installations.installationId, installationId));
+  if (!row?.key) return null;
+
+  const [provider, ...rest] = account.model.split("/");
+  const current = rest.join("/");
+  const listed = await listModels(provider, decryptKey(row.key, installationId));
+  if (!listed.ok) return { ok: false, message: listed.message };
+
+  const available = listed.ids ?? [current]; // provider doesn't list models: only the current one is known to work
+  const wanted = providerById(provider)?.models ?? [];
+  const suggested = wanted
+    .filter((id) => available.includes(id))
+    .map((id) => ({ id, note: MODEL_NOTES[`${provider}/${id}`] ?? "" }));
+  const others = available.filter((id) => !wanted.includes(id));
+  return { ok: true, provider, current, suggested, others };
 });

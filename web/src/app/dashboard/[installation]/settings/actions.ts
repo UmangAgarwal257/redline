@@ -9,7 +9,7 @@ import { db } from "@/lib/db";
 import { checkKey } from "@/lib/key-check";
 import { PROVIDERS, providerById } from "@/lib/providers";
 import { installations } from "@/lib/schema";
-import { encryptKey } from "@/lib/secrets";
+import { decryptKey, encryptKey } from "@/lib/secrets";
 
 export type KeyFormState = {
   status: "idle" | "saved" | "removed" | "error";
@@ -80,4 +80,34 @@ export async function removeKey(installationId: number): Promise<KeyFormState> {
   await db().delete(installations).where(eq(installations.installationId, installationId));
   refresh(installationId);
   return { status: "removed", message: "Key removed. Redline stops reviewing until a new key is added." };
+}
+
+const modelName = schema.shape.model;
+
+/** Switch to another model of the same provider, using the key already stored. */
+export async function switchModel(installationId: number, _prev: KeyFormState, formData: FormData): Promise<KeyFormState> {
+  const account = await getAccount(installationId);
+  if (!account?.canManage) {
+    return { status: "error", message: "You can't change the model for this account. Ask its owner or an organization admin." };
+  }
+  if (!account.hasOwnKey || !account.model) return { status: "error", message: "Add a key first." };
+  const parsed = modelName.safeParse(String(formData.get("model") ?? ""));
+  if (!parsed.success) return { status: "error", message: parsed.error.issues[0].message };
+  const model = parsed.data;
+  const [provider] = account.model.split("/");
+
+  const [row] = await db()
+    .select({ key: installations.apiKeyEncrypted })
+    .from(installations)
+    .where(eq(installations.installationId, installationId));
+  if (!row?.key) return { status: "error", message: "Add a key first." };
+  const checked = await checkKey(provider, model, decryptKey(row.key, installationId));
+  if (!checked.ok) return { status: "error", message: checked.message };
+
+  await db()
+    .update(installations)
+    .set({ model: `${provider}/${model}`, updatedAt: new Date() })
+    .where(eq(installations.installationId, installationId));
+  refresh(installationId);
+  return { status: "saved", message: `Switched to ${model}. The next review uses it.` };
 }

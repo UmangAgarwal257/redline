@@ -39,11 +39,15 @@ const CHECKS: Record<string, Check> = {
   },
 };
 
-export type KeyCheck = { ok: true } | { ok: false; field: "apiKey" | "model"; message: string };
+// Model lists include embedding, speech, image and moderation models that can't review code.
+const NOT_CHAT = /(embed|tts|whisper|dall-e|davinci|babbage|moderation|image|audio|realtime|transcri|search|rerank|speech|guard|vision-preview)/i;
 
-export async function checkKey(provider: string, model: string, apiKey: string): Promise<KeyCheck> {
+export type ModelList = { ok: true; ids: string[] | null } | { ok: false; field: "apiKey"; message: string };
+
+/** The models this key can use, or null when the provider doesn't list them. Costs nothing. */
+export async function listModels(provider: string, apiKey: string): Promise<ModelList> {
   const check = CHECKS[provider];
-  if (!check) return { ok: false, field: "model", message: "That provider isn't supported." };
+  if (!check) return { ok: false, field: "apiKey", message: "That provider isn't supported." };
   let resp: Response;
   try {
     resp = await fetch(check.url, { headers: check.headers(apiKey), cache: "no-store", signal: AbortSignal.timeout(15_000) });
@@ -57,7 +61,15 @@ export async function checkKey(provider: string, model: string, apiKey: string):
     return { ok: false, field: "apiKey", message: `The provider couldn't check the key right now (HTTP ${resp.status}). Try again.` };
   }
   const ids = check.ids(await resp.json().catch(() => ({})));
-  if (ids && ids.length > 0 && !ids.includes(model)) {
+  return { ok: true, ids: ids && ids.length > 0 ? [...new Set(ids.filter((id) => !NOT_CHAT.test(id)))].sort() : null };
+}
+
+export type KeyCheck = { ok: true } | { ok: false; field: "apiKey" | "model"; message: string };
+
+export async function checkKey(provider: string, model: string, apiKey: string): Promise<KeyCheck> {
+  const models = await listModels(provider, apiKey);
+  if (!models.ok) return models;
+  if (models.ids && !models.ids.includes(model)) {
     return { ok: false, field: "model", message: `This key can't use ${model}. Check the model name in your provider's docs.` };
   }
   return { ok: true };
