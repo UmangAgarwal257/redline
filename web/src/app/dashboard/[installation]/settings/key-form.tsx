@@ -24,7 +24,7 @@ export function KeyForm({ installationId, login, provider: initialProvider, mode
 
   return (
     <div className="space-y-10">
-      <form action={action} className="max-w-xl space-y-6" aria-busy={pending}>
+      <form action={action} autoComplete="off" className="max-w-xl space-y-6" aria-busy={pending}>
         {state.status === "error" && state.message && (
           <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
             {state.message}
@@ -129,12 +129,21 @@ function KeyFields({
             <Input
               id={ids.key}
               name="apiKey"
-              type={showKey ? "text" : "password"}
+              // A plain text field, hidden with CSS: a password-type field makes browsers offer to save the
+              // key as a website login (with the model as the "username"). The data- attributes ask
+              // password-manager extensions (1Password, LastPass, Bitwarden, Dashlane) to ignore it too.
+              type="text"
               required
               autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="off"
               spellCheck={false}
+              data-1p-ignore="true"
+              data-lpignore="true"
+              data-bwignore="true"
+              data-form-type="other"
               placeholder={p?.keyHint || undefined}
-              className="font-mono"
+              className={showKey ? "font-mono" : "font-mono [-webkit-text-security:disc]"}
               aria-invalid={errors.apiKey ? true : undefined}
               aria-describedby={`${ids.key}-hint${errors.apiKey ? ` ${ids.key}-error` : ""}`}
             />
