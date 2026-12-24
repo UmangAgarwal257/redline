@@ -8,7 +8,15 @@ function required(name: string): string {
 }
 
 export const env = {
-  appUrl: () => (process.env.APP_URL ?? "http://localhost:3000").replace(/\/$/, ""),
+  /**
+   * The dashboard's own address, for GitHub's sign-in redirect and secure cookies.
+   * APP_URL wins when set (and not empty). On Vercel it's otherwise the production address
+   * Vercel provides (its shortest custom domain, or the vercel.app one); locally, localhost.
+   */
+  appUrl: () => {
+    const vercel = process.env.VERCEL_PROJECT_PRODUCTION_URL;
+    return (process.env.APP_URL || (vercel ? `https://${vercel}` : "") || "http://localhost:3000").replace(/\/$/, "");
+  },
   githubAppSlug: () => required("GITHUB_APP_SLUG"),
   githubClientId: () => required("GITHUB_CLIENT_ID"),
   githubClientSecret: () => required("GITHUB_CLIENT_SECRET"),
