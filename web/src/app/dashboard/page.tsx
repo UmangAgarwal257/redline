@@ -1,30 +1,40 @@
 import Link from "next/link";
+import { Suspense } from "react";
 
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { getAccounts } from "@/lib/dal";
 import { installUrl } from "@/lib/env";
 
 export const metadata = { title: "Your accounts · Redline" };
 
-export default async function Dashboard() {
-  const accounts = await getAccounts();
-  const install = installUrl();
-
+/** The heading renders right away; the accounts, which need the session and GitHub, stream in. */
+export default function Dashboard() {
   return (
     <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-10 md:px-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="space-y-1">
-          <h1 className="text-3xl font-semibold tracking-tight">Your accounts</h1>
-          <p className="text-sm text-muted-foreground">Accounts and organizations where Redline is installed and you have access.</p>
-        </div>
-        {install && accounts.length > 0 && (
-          <a href={install} className={buttonVariants({ variant: "outline" })}>
-            Add another account
-          </a>
-        )}
+      <div className="space-y-1">
+        <h1 className="text-3xl font-semibold tracking-tight">Your accounts</h1>
+        <p className="text-sm text-muted-foreground">Accounts and organizations where Redline is installed and you have access.</p>
       </div>
+      <Suspense fallback={<AccountsSkeleton />}>
+        <Accounts />
+      </Suspense>
+    </main>
+  );
+}
+
+async function Accounts() {
+  const accounts = await getAccounts();
+  const install = installUrl();
+  return (
+    <>
+      {install && accounts.length > 0 && (
+        <a href={install} className={buttonVariants({ variant: "outline", className: "mt-6" })}>
+          Add another account
+        </a>
+      )}
 
       {accounts.length === 0 ? (
         <div className="mt-10 rounded-lg border border-dashed p-10 text-center">
@@ -74,6 +84,16 @@ export default async function Dashboard() {
           ))}
         </ul>
       )}
-    </main>
+    </>
+  );
+}
+
+function AccountsSkeleton() {
+  return (
+    <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-busy="true" aria-label="Loading accounts">
+      {[0, 1, 2].map((i) => (
+        <Skeleton key={i} className="h-32 rounded-lg" />
+      ))}
+    </div>
   );
 }

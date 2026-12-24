@@ -7,9 +7,16 @@ export type Provider = {
   id: string;
   label: string;
   keyHint: string;
-  /** Example model names; any model the provider offers works. */
+  /** Suggested model names, best first; any model the provider offers works. */
   models: string[];
   docs: string;
+};
+
+/** What to say about a suggested model when choosing between them. */
+export const MODEL_NOTES: Record<string, string> = {
+  "anthropic/claude-sonnet-5-6": "Recommended. Caught 81% of real bugs in our tests, about 1 cent per review.",
+  "anthropic/claude-opus-5-6": "Anthropic's larger model. About twice the cost per review.",
+  "anthropic/claude-haiku-5-5": "Fastest and cheapest, a fraction of a cent per review. Not yet tested on our benchmark.",
 };
 
 export const PROVIDERS: Provider[] = [

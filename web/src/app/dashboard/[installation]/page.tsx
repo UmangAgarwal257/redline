@@ -1,12 +1,28 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { Suspense } from "react";
 
 import { buttonVariants } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { getAccount, getActivity } from "@/lib/dal";
 import { plural, timeAgo, usd } from "@/lib/format";
 
-export default async function AccountPage({ params }: PageProps<"/dashboard/[installation]">) {
+/** The page outline renders right away; the account's data streams in below it. */
+export default function AccountPage({ params }: PageProps<"/dashboard/[installation]">) {
+  return (
+    <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-10 md:px-6">
+      <Link href="/dashboard" className="text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
+        Your accounts
+      </Link>
+      <Suspense fallback={<OverviewSkeleton />}>
+        <Overview params={params} />
+      </Suspense>
+    </main>
+  );
+}
+
+async function Overview({ params }: { params: PageProps<"/dashboard/[installation]">["params"] }) {
   const id = Number((await params).installation);
   if (!Number.isSafeInteger(id)) notFound();
   const account = await getAccount(id);
@@ -15,10 +31,7 @@ export default async function AccountPage({ params }: PageProps<"/dashboard/[ins
   const login = account.account.login;
 
   return (
-    <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-10 md:px-6">
-      <Link href="/dashboard" className="text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
-        Your accounts
-      </Link>
+    <>
       <h1 className="mt-2 text-3xl font-semibold tracking-tight">{login}</h1>
 
       <section aria-labelledby="key" className="mt-8 flex flex-wrap items-center justify-between gap-4 rounded-lg border bg-card p-5">
@@ -36,7 +49,7 @@ export default async function AccountPage({ params }: PageProps<"/dashboard/[ins
         </div>
         {account.canManage ? (
           <Link href={`/dashboard/${id}/settings`} className={buttonVariants({ variant: account.hasOwnKey ? "outline" : "default" })}>
-            {account.hasOwnKey ? "Change key" : "Add a key"}
+            {account.hasOwnKey ? "Change model or key" : "Add a key"}
           </Link>
         ) : (
           <p className="max-w-xs text-xs text-muted-foreground">
@@ -135,7 +148,7 @@ export default async function AccountPage({ params }: PageProps<"/dashboard/[ins
           </section>
         </>
       )}
-    </main>
+    </>
   );
 }
 
@@ -145,6 +158,21 @@ function Stat({ label, value, note }: { label: string; value: string; note?: str
       <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd className="mt-2 text-2xl font-semibold tracking-tight tabular-nums">{value}</dd>
       {note && <dd className="mt-1 text-xs text-muted-foreground">{note}</dd>}
+    </div>
+  );
+}
+
+function OverviewSkeleton() {
+  return (
+    <div aria-busy="true" aria-label="Loading">
+      <Skeleton className="mt-3 h-9 w-48" />
+      <Skeleton className="mt-8 h-24 rounded-lg" />
+      <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {[0, 1, 2, 3].map((i) => (
+          <Skeleton key={i} className="h-28 rounded-lg" />
+        ))}
+      </div>
+      <Skeleton className="mt-10 h-64 rounded-lg" />
     </div>
   );
 }
