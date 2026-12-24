@@ -102,7 +102,15 @@ async function Models({ installationId }: { installationId: number }) {
       </p>
     );
   }
-  return <ModelPicker installationId={installationId} current={choices.current} suggested={choices.suggested} others={choices.others} />;
+  return (
+    <ModelPicker
+      key={`${choices.provider}/${choices.current}` /* a new key or model starts the picker fresh */}
+      installationId={installationId}
+      current={choices.current}
+      suggested={choices.suggested}
+      others={choices.others}
+    />
+  );
 }
 
 function PickerSkeleton() {
