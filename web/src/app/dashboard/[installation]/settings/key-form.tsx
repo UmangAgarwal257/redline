@@ -17,11 +17,6 @@ export function KeyForm({ installationId, login, provider: initialProvider, mode
     status: "idle",
     values: { provider: initialProvider, model: initialModel },
   } satisfies KeyFormState);
-  const [provider, setProvider] = useState(state.values?.provider ?? initialProvider);
-  const [showKey, setShowKey] = useState(false);
-  const ids = { provider: useId(), model: useId(), key: useId(), models: useId() };
-  const p = providerById(provider);
-  const errors = state.fieldErrors ?? {};
 
   useEffect(() => {
     if (state.status === "saved" && state.message) toast.success(state.message);
@@ -41,6 +36,41 @@ export function KeyForm({ installationId, login, provider: initialProvider, mode
           </p>
         )}
 
+        {/* React clears the form after each submission. Rebuilding the fields from what the server sent back
+            keeps the provider shown in sync with the one selected (the key itself is never sent back). */}
+        <KeyFields
+          key={state.round ?? 0}
+          provider={state.values?.provider ?? initialProvider}
+          model={state.values?.model ?? initialModel}
+          errors={state.fieldErrors ?? {}}
+        />
+
+        <Button type="submit" size="lg" disabled={pending}>
+          {pending ? "Checking key…" : hasOwnKey ? "Check and replace key" : "Check and save key"}
+        </Button>
+      </form>
+
+      {hasOwnKey && <RemoveKey installationId={installationId} login={login} />}
+    </div>
+  );
+}
+
+function KeyFields({
+  provider: startProvider,
+  model: startModel,
+  errors,
+}: {
+  provider: string;
+  model: string;
+  errors: NonNullable<KeyFormState["fieldErrors"]>;
+}) {
+  const [provider, setProvider] = useState(startProvider);
+  const [showKey, setShowKey] = useState(false);
+  const ids = { provider: useId(), model: useId(), key: useId(), models: useId() };
+  const p = providerById(provider);
+
+  return (
+    <>
         <div className="space-y-1.5">
           <Label htmlFor={ids.provider}>Provider</Label>
           <select
@@ -65,7 +95,7 @@ export function KeyForm({ installationId, login, provider: initialProvider, mode
             id={ids.model}
             name="model"
             key={provider /* reset the suggestion when the provider changes */}
-            defaultValue={provider === (state.values?.provider ?? initialProvider) ? (state.values?.model ?? initialModel) : (p?.models[0] ?? "")}
+            defaultValue={provider === startProvider ? startModel : (p?.models[0] ?? "")}
             list={p?.models.length ? ids.models : undefined}
             required
             autoComplete="off"
@@ -131,24 +161,19 @@ export function KeyForm({ installationId, login, provider: initialProvider, mode
           )}
         </div>
 
-        <Button type="submit" size="lg" disabled={pending}>
-          {pending ? "Checking key…" : hasOwnKey ? "Check and replace key" : "Check and save key"}
-        </Button>
-      </form>
-
-      {hasOwnKey && <RemoveKey installationId={installationId} login={login} />}
-    </div>
+    </>
   );
 }
 
 function RemoveKey({ installationId, login }: { installationId: number; login: string }) {
   const [confirming, setConfirming] = useState(false);
-  const [state, action, pending] = useActionState(async () => removeKey(installationId), { status: "idle" } as KeyFormState);
-
-  useEffect(() => {
-    if (state.status === "removed" && state.message) toast.success(state.message);
-    if (state.status === "error" && state.message) toast.error(state.message);
-  }, [state]);
+  const [, action, pending] = useActionState(async () => {
+    const result = await removeKey(installationId);
+    // Toast here, not in an effect: once the key is gone this section unmounts before an effect would run.
+    if (result.status === "removed" && result.message) toast.success(result.message);
+    if (result.status === "error" && result.message) toast.error(result.message);
+    return result;
+  }, { status: "idle" } as KeyFormState);
 
   return (
     <section aria-labelledby="remove" className="max-w-xl space-y-3 border-t pt-8">

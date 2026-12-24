@@ -17,6 +17,8 @@ export type KeyFormState = {
   fieldErrors?: Partial<Record<"provider" | "model" | "apiKey", string>>;
   // Never the key: it isn't sent back to the browser, even after a failed save.
   values?: { provider: string; model: string };
+  /** Counts submissions, so the form can rebuild its fields from `values` after each one. */
+  round?: number;
 };
 
 const schema = z.object({
@@ -41,7 +43,11 @@ function refresh(id: number) {
   revalidatePath(`/dashboard/${id}/settings`);
 }
 
-export async function saveKey(installationId: number, _prev: KeyFormState, formData: FormData): Promise<KeyFormState> {
+export async function saveKey(installationId: number, prev: KeyFormState, formData: FormData): Promise<KeyFormState> {
+  return { ...(await saveKeyChecked(installationId, formData)), round: (prev.round ?? 0) + 1 };
+}
+
+async function saveKeyChecked(installationId: number, formData: FormData): Promise<KeyFormState> {
   // Server Actions are public endpoints: check who's asking every time, not just when the page rendered.
   const account = await getAccount(installationId);
   if (!account?.canManage) {
