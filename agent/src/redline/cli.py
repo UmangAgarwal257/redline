@@ -70,6 +70,14 @@ def serve(host: str = "127.0.0.1", port: int = 8000) -> None:
 
 
 @app.command()
+def run(host: str = "0.0.0.0", port: int = typer.Option(None, help="Defaults to $PORT, then 8000.")) -> None:
+    """Run the webhook server and a worker together, for hosting on a single web service."""
+    from redline.server import main as server_main
+
+    server_main(host=host, port=port)
+
+
+@app.command()
 def worker() -> None:
     """Run a worker that reviews queued pull requests."""
     from redline.worker import main as worker_main

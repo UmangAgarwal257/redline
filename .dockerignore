@@ -1,0 +1,22 @@
+# Never in the image: secrets, private eval data, local state, the dashboard (deployed separately)
+**/.env
+**/.env.*
+**/*.pem
+.git
+.github
+web
+docs
+scripts
+.pgdata
+.brand-preview
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+**/.redline-cache
+agent/tests
+agent/evals/private
+agent/evals/results
+agent/evals/sources
+agent/evals/logs
+agent/evals/workspace

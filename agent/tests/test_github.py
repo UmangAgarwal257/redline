@@ -214,3 +214,35 @@ def test_webhook_endpoint_verifies_then_queues():
     assert client.post(
         "/webhooks/github", content=ping, headers={"X-GitHub-Event": "ping", "X-Hub-Signature-256": sign(ping)}
     ).json()["pong"]
+
+
+def test_queueing_a_job_wakes_the_worker():
+    woken = []
+    client = TestClient(
+        create_app(SECRET, enqueue=lambda t: 1, forget_installation=lambda i: None, on_queued=lambda: woken.append(1))
+    )
+    body = json.dumps(pr_payload()).encode()
+    client.post("/webhooks/github", content=body, headers={"X-GitHub-Event": "pull_request", "X-Hub-Signature-256": sign(body)})
+    assert woken == [1]
+
+
+def test_resend_only_deliveries_that_never_got_through():
+    from datetime import UTC, datetime, timedelta
+
+    from redline.github.redeliver import missed
+
+    now = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
+    at = lambda minutes: (now - timedelta(minutes=minutes)).isoformat().replace("+00:00", "Z")  # noqa: E731
+    deliveries = [
+        {"id": 1, "guid": "asleep", "status_code": 0, "delivered_at": at(30)},  # timed out while waking up
+        {"id": 2, "guid": "ok", "status_code": 200, "delivered_at": at(20)},
+        {"id": 3, "guid": "retried", "status_code": 502, "delivered_at": at(50)},
+        {"id": 4, "guid": "retried", "status_code": 200, "delivered_at": at(40)},  # already resent and accepted
+        {"id": 5, "guid": "old", "status_code": 0, "delivered_at": at(60 * 24)},  # outside the window
+        {"id": 6, "guid": "stuck", "status_code": 500, "delivered_at": at(9)},
+        {"id": 7, "guid": "stuck", "status_code": 500, "delivered_at": at(8)},
+        {"id": 8, "guid": "stuck", "status_code": 500, "delivered_at": at(7)},  # failed 3 times: give up
+        {"id": 9, "guid": "twice", "status_code": 0, "delivered_at": at(15)},
+        {"id": 10, "guid": "twice", "status_code": 0, "delivered_at": at(5)},  # resend the newest attempt
+    ]
+    assert sorted(missed(deliveries, now, timedelta(hours=6))) == [1, 10]

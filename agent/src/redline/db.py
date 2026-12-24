@@ -103,14 +103,47 @@ class Job:
     created_at: datetime | None = None
 
 
-def connect(url: str | None = None) -> psycopg.Connection:
+class Connection:
+    """A Postgres connection that reconnects once if the server closed it.
+
+    Hosted free databases (Neon) pause when idle and drop their connections; the next
+    query would otherwise fail. Statements here are single autocommit statements, so
+    running one again on a fresh connection is safe.
+    """
+
+    def __init__(self, url: str):
+        self.url = url
+        self._conn = self._open()
+
+    def _open(self) -> psycopg.Connection:
+        return psycopg.connect(self.url, autocommit=True, row_factory=dict_row)
+
+    def execute(self, query, params=None):
+        try:
+            return self._conn.execute(query, params)
+        except psycopg.OperationalError:
+            if not (self._conn.closed or self._conn.broken):
+                raise  # a real error from a live connection, not a dropped one
+            self._conn.close()
+            self._conn = self._open()
+            return self._conn.execute(query, params)
+
+    def close(self) -> None:
+        self._conn.close()
+
+    def __getattr__(self, name):
+        # Everything else (transaction(), closed, ...) goes to the current psycopg connection.
+        return getattr(self._conn, name)
+
+
+def connect(url: str | None = None) -> Connection:
     url = url or os.environ.get("DATABASE_URL")
     if not url:
         raise RuntimeError("Set DATABASE_URL (run scripts/dev-db.sh start for a local one).")
-    return psycopg.connect(url, autocommit=True, row_factory=dict_row)
+    return Connection(url)
 
 
-def init_schema(conn: psycopg.Connection) -> None:
+def init_schema(conn) -> None:
     conn.execute(SCHEMA)
 
 
@@ -152,6 +185,12 @@ def claim(conn) -> Job | None:
                      kind, payload, status, error, created_at"""
     ).fetchone()
     return Job(**row) if row else None
+
+
+def seconds_until_next_job(conn) -> float | None:
+    """How long until the next queued job is ready (0 if one is ready now), or None if none are queued."""
+    row = conn.execute("SELECT EXTRACT(EPOCH FROM min(run_after) - now()) AS s FROM jobs WHERE status = 'queued'").fetchone()
+    return None if row["s"] is None else max(0.0, float(row["s"]))
 
 
 def finish(conn, job_id: int, status: str = "done", note: str | None = None) -> None:

@@ -1,0 +1,29 @@
+# Render Blueprint: New -> Blueprint -> pick this repo. Render asks for each value marked sync: false.
+services:
+  - type: web
+    name: redline
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz
+    autoDeploy: true
+    buildFilter:
+      paths:
+        - agent/**
+        - Dockerfile
+        - .dockerignore
+        - render.yaml
+      ignoredPaths:
+        - agent/tests/**
+        - agent/evals/**
+    envVars:
+      - key: DATABASE_URL # Neon connection string
+        sync: false
+      - key: GITHUB_APP_ID
+        sync: false
+      - key: GITHUB_PRIVATE_KEY # the whole .pem file, including the BEGIN and END lines
+        sync: false
+      - key: GITHUB_WEBHOOK_SECRET
+        sync: false
+      - key: REDLINE_SECRET_KEY # the same value the dashboard uses
+        sync: false
