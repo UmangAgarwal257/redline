@@ -7,7 +7,7 @@ const REPO = "https://github.com/UmangAgarwal257/redline";
 const RESULTS = [
   { value: "81%", label: "of real bugs caught", note: "bugs that were really fixed in projects like gson, dayjs and ripgrep" },
   { value: "94%", label: "of comments point at a real problem", note: "two AI judges must agree, ties settled by a person" },
-  { value: "1 in 35", label: "bug-free pull requests got a false alarm", note: "and that comment found the real bytes bug shown above" },
+  { value: "1 in 35", label: "bug-free pull requests got a false alarm", note: "any comment on a bug-free pull request counts against Redline" },
   { value: "~1¢", label: "per pull request", note: "with Claude Sonnet 5.6, on your own key" },
 ];
 

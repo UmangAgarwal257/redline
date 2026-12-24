@@ -12,22 +12,22 @@ It works with Python, JavaScript, TypeScript, Go, Rust and Java, and with any AI
 
 ## What it looks like
 
-A real comment Redline wrote during testing, while reviewing code from the open-source Rust library
-[bytes](https://github.com/tokio-rs/bytes). The bug is still there, unreported:
+A real comment Redline left on a [test pull request](https://github.com/UmangAgarwal257/redline/pull/1)
+with a bug planted in its own code:
 
-> 🟡 **Arguments to `panic_does_not_fit` are swapped**
+> 🟠 **Off-by-one skips the last window when searching for the suggested lines**
 >
-> `panic_does_not_fit(size, nbytes)` expects the integer type's size first and the requested count second.
-> Calling `put_int_le(x, 9)` panics with "the integer type can fit 9 bytes, but nbytes is 8", which is
-> the reverse of what happened.
+> `range(len(file_lines) - n)` never checks the window that ends on the file's last line. A committed
+> suggestion at the end of a file, or one covering the whole file, is reported as not applied. If the lines
+> were already at the end of `before`, they are also missed there, which can give a false "applied".
 >
 > ```diff
-> -            None => panic_does_not_fit(nbytes, slice.len()),
-> +            None => panic_does_not_fit(slice.len(), nbytes),
+> -        return any(file_lines[i : i + n] == lines for i in range(len(file_lines) - n))
+> +        return any(file_lines[i : i + n] == lines for i in range(len(file_lines) - n + 1))
 > ```
 > **Commit suggestion**
 >
-> <sub>bug · confidence 95% · Redline</sub>
+> <sub>bug · confidence 99% · Redline</sub>
 
 ## What you get on every pull request
 
@@ -63,7 +63,7 @@ We tested Redline on 199 pull requests from real open-source projects, in all si
 |---|---|
 | Real bugs caught (bugs that were really fixed in projects like gson, dayjs and ripgrep) | **81%** |
 | Comments that point at a real problem | **94%** |
-| Bug-free PRs where it raised a false alarm | **1 in 35**, and that comment turned out to be the real bytes bug above |
+| Bug-free PRs where it raised a false alarm | **1 in 35** |
 | Cost per pull request, with Claude Sonnet 5.6 | **about 1 cent** |
 
 How we measured, and where Redline still falls short: [How accurate is Redline?](agent/evals/README.md)
