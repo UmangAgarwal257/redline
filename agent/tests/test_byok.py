@@ -105,3 +105,20 @@ def test_posted_errors_never_quote_a_key_or_a_token(tmp_path, monkeypatch):
         worker.Checkout(tmp_path, "https://github.test/o/r.git", "ghs_token", 1).git("fetch", "-q")
     assert worker._describe(stuck.value) == f"git failed: fetch took longer than {worker.GIT_TIMEOUT}s"
     assert "Authorization" not in str(stuck.value)
+
+
+def test_the_limit_says_when_it_starts_over():
+    from datetime import UTC, datetime
+
+    from redline.installations import next_month
+
+    assert next_month(datetime(2026, 12, 25, tzinfo=UTC)) == "January 1"
+    assert next_month(datetime(2026, 1, 31, tzinfo=UTC)) == "February 1"
+    assert next_month(datetime(2026, 11, 30, 23, 59, tzinfo=UTC)) == "December 1"
+
+
+def test_prices_are_known_for_every_provider_litellm_can_price():
+    from redline.core.llm import known_price
+
+    assert all(known_price(m) for m in ("anthropic/claude-sonnet-5-6", "openai/gpt-4o-mini", "gemini/gemini-2.5-flash"))
+    assert not known_price("openai/made-up-model")

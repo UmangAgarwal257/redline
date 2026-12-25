@@ -93,9 +93,49 @@ def is_claude(model: str) -> bool:
 
 
 def known_price(model: str) -> bool:
-    bare = model.split("/", 1)[1] if model.startswith("anthropic/") else model
-    info = litellm.model_cost.get(model) or litellm.model_cost.get(bare) or {}
-    return bool(info.get("input_cost_per_token"))
+    """Whether LiteLLM can price this model, by the same lookup that prices each call."""
+    try:
+        return sum(litellm.cost_per_token(model=model, prompt_tokens=1000, completion_tokens=1000)) > 0
+    except Exception:  # noqa: BLE001  it raises different errors for models it doesn't know
+        return False
+
+
+class SpendLimitReached(Exception):
+    """An account's monthly spending limit rules out another model call.
+
+    The message is posted on the pull request, so it never says how much was spent;
+    `status` is the short form for the commit's check.
+    """
+
+    def __init__(self, message: str, status: str):
+        super().__init__(message)
+        self.status = status
+
+
+class AccountBudget:
+    """An account's monthly limit on its own key, checked before every model call."""
+
+    def __init__(self, limit_usd: float, spent_usd: float, resumes: str):
+        self.limit_usd = limit_usd
+        self.spent_usd = spent_usd  # this month so far, across all of the account's jobs
+        self.resumes = resumes  # when the next month starts, e.g. "January 1"
+
+    def add(self, usd: float) -> None:
+        self.spent_usd += usd
+
+    def check(self, model: str) -> None:
+        if not known_price(model):
+            raise SpendLimitReached(
+                f"Redline doesn't know what `{model}` costs, so it can't keep to this account's monthly spending limit. "
+                "Choose another model or remove the limit on the Redline dashboard.",
+                "Paused: this model's price is unknown, so the spending limit can't be kept",
+            )
+        if self.spent_usd >= self.limit_usd:
+            raise SpendLimitReached(
+                f"This account's monthly AI spending limit is reached, so Redline is paused until {self.resumes}. "
+                "The limit can be raised on the Redline dashboard.",
+                f"Paused until {self.resumes}: monthly AI spending limit reached",
+            )
 
 
 class SpendLedger:
@@ -193,6 +233,7 @@ class LLM:
         timeout: float = 180.0,
         cache_only: bool = False,
         extra: dict | None = None,
+        budget: AccountBudget | None = None,
     ):
         self.model = model
         self.api_key = api_key
@@ -207,8 +248,8 @@ class LLM:
             mode = instructor.Mode.MD_JSON if is_claude(model) else instructor.Mode.JSON
         # max_retries=0 turns off the OpenAI client's own hidden retries; we retry in _call_with_retries.
         self.client = instructor.from_litellm(partial(litellm.completion, max_retries=0), mode=mode)
-        # The spending cap covers the server's own keys; an account's own key is that account's business.
-        self.ledger = SpendLedger() if api_key is None else None
+        # The server's cap covers its own keys. An account's key is covered by the limit that account set, if any.
+        self.ledger = budget or (SpendLedger() if api_key is None else None)
         self.retries = retries
         self.timeout = timeout  # seconds per request; a hung provider must not stall an eval
         self.cache_only = cache_only  # evals: score what's cached, mark the rest pending

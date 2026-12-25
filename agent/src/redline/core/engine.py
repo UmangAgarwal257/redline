@@ -8,7 +8,7 @@ from pathlib import Path
 from redline.core.context import gather_context
 from redline.core.critique import apply_limits, verify
 from redline.core.diff import FileDiff, load_diff
-from redline.core.llm import LLM
+from redline.core.llm import LLM, AccountBudget, SpendLimitReached
 from redline.core.models import ReviewResult
 from redline.core.review import MAX_REQUESTS_PER_REVIEW, batch_files, build_user_prompt, review_batch, validate_locations
 
@@ -26,6 +26,8 @@ class ReviewConfig:
     llm_kwargs: dict = field(default_factory=dict)
     # Guidance from the repo's maintainers (.redline.toml), added to the review prompt.
     extra_instructions: str = ""
+    # The account's monthly spending limit on its own key, if it set one.
+    budget: AccountBudget | None = None
 
 
 def review(
@@ -43,7 +45,7 @@ def review_files(
     repo: Path | None = None,
     head: str | None = None,
 ) -> ReviewResult:
-    llm = llm or LLM(config.model, api_key=config.api_key, extra=config.llm_kwargs)
+    llm = llm or LLM(config.model, api_key=config.api_key, extra=config.llm_kwargs, budget=config.budget)
     # The LLM may be shared by a whole job (a description is written first), so count only this review's calls.
     before = dataclasses.replace(llm.usage)
     result = ReviewResult(model=config.model)
@@ -54,14 +56,23 @@ def review_files(
         reviewed = {f.path for b in batches[:MAX_REQUESTS_PER_REVIEW] for f in b}
         result.skipped_files = sorted({f.path for b in batches[MAX_REQUESTS_PER_REVIEW:] for f in b} - reviewed)
         batches = batches[:MAX_REQUESTS_PER_REVIEW]
-    for batch in batches:
+    for i, batch in enumerate(batches):
         context = gather_context(repo, head, batch) if config.use_context and repo and head else None
-        raw = review_batch(llm, batch, context, config.extra_instructions)
-        kept, dropped = validate_locations(raw, batch)
+        try:
+            raw = review_batch(llm, batch, context, config.extra_instructions)
+            kept, dropped = validate_locations(raw, batch)
+            if config.use_critique:
+                kept, weak = verify(llm, kept, build_user_prompt(batch, context))
+                dropped = [*dropped, *weak]
+        except SpendLimitReached:
+            if i == 0:
+                raise
+            # Keep what the account has already paid for, and say which files are missing.
+            missing = {f.path for b in batches[i:] for f in b} - {f.path for b in batches[:i] for f in b}
+            result.skipped_files = sorted(missing | set(result.skipped_files))
+            result.limit_reached = True
+            break
         result.dropped.extend(dropped)
-        if config.use_critique:
-            kept, dropped = verify(llm, kept, build_user_prompt(batch, context))
-            result.dropped.extend(dropped)
         candidates.extend(kept)
 
     final, dropped = apply_limits(candidates, files, config.min_confidence, config.max_comments)

@@ -34,7 +34,7 @@ class Task:
 
 
 def uninstalled_installation(event: str, payload: dict) -> int | None:
-    """The installation id when the app was uninstalled, so its stored key can be deleted."""
+    """The installation id when the app was uninstalled, so everything kept for it can be deleted."""
     if event == "installation" and payload.get("action") == "deleted":
         return payload["installation"]["id"]
     return None

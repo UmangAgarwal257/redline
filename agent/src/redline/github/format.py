@@ -93,7 +93,10 @@ def review_summary(
         n = len(result.skipped_files)
         shown = ", ".join(f"`{p}`" for p in result.skipped_files[:10]) + (", …" if n > 10 else "")
         were = "files were" if n != 1 else "file was"
-        note = f"> This pull request is very large, so the {n} lowest-priority {were} not reviewed: {shown}"
+        why = (
+            "This account's monthly AI spending limit was reached" if result.limit_reached else "This pull request is very large"
+        )
+        note = f"> {why}, so the {n} lowest-priority {were} not reviewed: {shown}"
         lines += ["", "> [!NOTE]", note]
 
     details = [f"- Model: `{result.model}`"]
@@ -106,11 +109,19 @@ def review_summary(
     return "\n".join(lines)
 
 
+def not_reviewed(result: ReviewResult) -> str:
+    """ " · 3 files not reviewed", so a check or reply never implies the whole PR was covered."""
+    n = len(result.skipped_files)
+    if not n:
+        return ""
+    return f" · {n} file{'s' if n != 1 else ''} not reviewed" + (": spending limit reached" if result.limit_reached else "")
+
+
 def status_description(result: ReviewResult) -> str:
     if not result.comments:
-        return "No issues found"
+        return "No issues found" + not_reviewed(result)
     worst = min((c.severity for c in result.comments), key=SEVERITY_ORDER.index)
-    return f"{_issues(len(result.comments))} · most severe: {SEVERITY[worst][1].lower()}"
+    return f"{_issues(len(result.comments))} · most severe: {SEVERITY[worst][1].lower()}" + not_reviewed(result)
 
 
 def is_redline_comment(c: dict) -> bool:

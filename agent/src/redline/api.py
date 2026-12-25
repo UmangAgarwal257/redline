@@ -30,8 +30,8 @@ def create_app(
         db.init_schema(conn)
         if forget_installation is None:
 
-            def forget_installation(installation_id: int) -> bool:
-                return db.delete_installation(conn, installation_id)
+            def forget_installation(installation_id: int) -> None:
+                db.forget_installation(conn, installation_id)
 
         def enqueue(t: Task) -> int | None:
             return db.enqueue(
@@ -67,7 +67,7 @@ def create_app(
         uninstalled = uninstalled_installation(x_github_event, payload)
         if uninstalled is not None:
             if forget_installation is not None:
-                forget_installation(uninstalled)  # delete its stored API key right away
+                forget_installation(uninstalled)  # delete its key, settings and history right away
             return {"ok": True, "forgot_installation": uninstalled}
         task = parse_event(x_github_event, payload)
         if task is None:

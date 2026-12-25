@@ -169,7 +169,7 @@ def keys_remove(account: str = typer.Argument(..., help="The GitHub account or o
         ),
         None,
     )
-    if target is None or not db.delete_installation(conn, target["installation_id"]):
+    if target is None or not db.remove_key(conn, target["installation_id"]):
         console.print(f"No stored key for {account}.")
         raise typer.Exit(1)
     console.print(f"Deleted the stored key for {target['account'] or account}.")

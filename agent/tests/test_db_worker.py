@@ -16,6 +16,8 @@ import pytest
 
 from redline import db, installations
 from redline.core.engine import ReviewConfig
+from redline.core.llm import AccountBudget
+from redline.core.models import ReviewResult
 from redline.worker import Worker
 from tests.test_diff import BASE, HEAD
 from tests.test_review import comment
@@ -456,7 +458,8 @@ def test_installation_key_is_stored_encrypted_and_used(conn, monkeypatch):
     other = resolve(db.Job(id=2, installation_id=7, repo="x/y", pr_number=1, head_sha="h", base_sha="b", attempts=1))
     assert (other.model, other.api_key) == ("openai/server-model", None)  # no key of its own: the server's
 
-    assert db.delete_installation(conn, 99) and resolve(job).api_key is None
+    assert db.remove_key(conn, 99) and resolve(job).api_key is None
+    assert db.list_installations(conn) == [] and not db.remove_key(conn, 99)
 
 
 def test_no_model_anywhere_tells_the_account(conn, playground):
@@ -859,3 +862,174 @@ def test_nothing_runs_while_github_cannot_say_who_has_access(conn, playground):
     fake.permissions = None
     job, calls = run_job(conn, fake, clone_base, base_sha, action="opened", sender="octocat", sender_type="User")
     assert (job["status"], calls) == ("queued", 0)  # tried again later, not run and not dropped
+
+
+# ------------------------------------------------- an account's spending limit
+
+
+def limited_worker(conn, fake, clone_base, limit, spent=0.0, model="openai/gpt-4o-mini"):
+    """A worker whose account has a monthly limit; the canned answers cost a little, like real ones."""
+    config = ReviewConfig(
+        model=model, llm_kwargs={"mock_response": json.dumps(CANNED)}, budget=AccountBudget(limit, spent, "January 1")
+    )
+    return Worker(
+        conn,
+        lambda _id: "",
+        lambda job: config,
+        api_base="https://api.github.test",
+        clone_base=clone_base,
+        transport=httpx.MockTransport(fake),
+    )
+
+
+def test_the_accounts_limit_counts_this_months_spend_only(conn, monkeypatch):
+    monkeypatch.setenv("REDLINE_SECRET_KEY", SECRET)
+    installations.save(conn, 99, "octo", "anthropic/claude-sonnet-5-6", "sk-ant-user-key")
+    job_id = db.enqueue(conn, 99, "octo/app", 1, "h", "b")
+    job = db.Job(id=job_id, installation_id=99, repo="octo/app", pr_number=1, head_sha="h", base_sha="b", attempts=1)
+    resolve = installations.config_resolver(conn)
+    assert resolve(job).budget is None  # no limit unless the account sets one
+
+    conn.execute("UPDATE installations SET monthly_limit_usd = 5")
+    db.save_usage(conn, job, "opened", "m", 1, 2.0)
+    db.save_usage(conn, job, "opened", "m", 1, 40.0)
+    conn.execute(
+        "UPDATE model_usage SET created_at = date_trunc('month', now(), 'UTC') - interval '1 second' WHERE cost_usd = 40"
+    )
+    db.save_usage(conn, db.Job(**{**vars(job), "installation_id": 7}), "opened", "m", 1, 30.0)  # another account's
+    budget = resolve(job).budget
+    assert (budget.limit_usd, budget.spent_usd) == (5.0, 2.0)
+
+    # Removing the key and adding another keeps the limit the account chose.
+    db.remove_key(conn, 99)
+    installations.save(conn, 99, "octo", "openai/gpt-4o-mini", "sk-new-key")
+    assert resolve(job).budget.limit_usd == 5.0
+
+
+def test_a_reached_limit_pauses_reviews_before_any_call(conn, playground):
+    _, clone_base, base_sha, head_sha, fake = playground
+    db.enqueue(conn, 99, "octo/app", 1, head_sha, base_sha, payload={"action": "opened"})
+    limited_worker(conn, fake, clone_base, limit=12.5, spent=12.51).run_once()
+    [status] = fake.posted(f"/statuses/{head_sha}")
+    assert (status["state"], status["description"]) == ("error", "Paused until January 1: monthly AI spending limit reached")
+
+    db.enqueue(
+        conn,
+        99,
+        "octo/app",
+        1,
+        head_sha,
+        base_sha,
+        kind="command",
+        dedupe_key="800",
+        payload={"author": "octocat", "command": "ask", "args": "why?", "comment_id": 800, "source": "issue_comment"},
+    )
+    limited_worker(conn, fake, clone_base, limit=12.5, spent=12.51).run_once()
+    [reply] = fake.posted("/issues/1/comments")
+    assert "paused until January 1" in reply["body"] and "Redline dashboard" in reply["body"]
+    assert "12.5" not in reply["body"]  # pull requests can be public; the amounts aren't
+
+    assert conn.execute("SELECT count(*) AS n FROM model_usage").fetchone()["n"] == 0
+    assert [j["status"] for j in conn.execute("SELECT status FROM jobs").fetchall()] == ["skipped", "skipped"]
+
+
+def test_a_limit_reached_partway_keeps_what_was_paid_for(conn, playground, monkeypatch):
+    monkeypatch.setenv("REDLINE_CACHE", "off")  # as hosted; a cached answer is free, so the limit lets it through
+    _, clone_base, base_sha, head_sha, fake = playground
+    db.enqueue(conn, 99, "octo/app", 1, head_sha, base_sha, payload={"action": "opened"})
+    limited_worker(conn, fake, clone_base, limit=0.000001).run_once()  # room for the description, not the review
+    assert "### ✨ Summary by Redline" in fake.body and fake.posted("/reviews") == []
+    assert fake.posted(f"/statuses/{head_sha}")[-1]["description"].startswith("Paused until January 1")
+    usage = conn.execute("SELECT calls, cost_usd FROM model_usage").fetchone()
+    assert usage["calls"] == 1 and usage["cost_usd"] > 0  # the call that did run still counts
+
+
+def test_a_limit_needs_a_model_with_a_known_price(conn, playground):
+    _, clone_base, base_sha, head_sha, fake = playground
+    db.enqueue(conn, 99, "octo/app", 1, head_sha, base_sha, payload={"action": "opened"})
+    limited_worker(conn, fake, clone_base, limit=10, model="openai/made-up-model").run_once()
+    assert "price is unknown" in fake.posted(f"/statuses/{head_sha}")[-1]["description"]
+    assert conn.execute("SELECT count(*) AS n FROM model_usage").fetchone()["n"] == 0
+
+
+# ----------------------------------------------------------------- uninstalling
+
+
+def rows_per_table(conn, installation_id):
+    counts = {
+        table: conn.execute(f"SELECT count(*) AS n FROM {table} WHERE installation_id = %s", (installation_id,)).fetchone()["n"]
+        for table in ("installations", "jobs", "comment_feedback", "model_usage")
+    }
+    counts["reviews"] = conn.execute(
+        "SELECT count(*) AS n FROM reviews r JOIN jobs j ON j.id = r.job_id WHERE j.installation_id = %s", (installation_id,)
+    ).fetchone()["n"]
+    return counts
+
+
+def test_uninstalling_deletes_everything_for_that_account_only(conn, playground, monkeypatch):
+    monkeypatch.setenv("REDLINE_SECRET_KEY", SECRET)
+    _, clone_base, base_sha, head_sha, fake = playground
+    for installation_id, pr in ((99, 1), (7, 1)):
+        installations.save(conn, installation_id, f"account-{installation_id}", "openai/gpt-4o-mini", "sk-user-key")
+        db.enqueue(
+            conn,
+            installation_id,
+            "octo/app",
+            pr,
+            head_sha,
+            base_sha,
+            dedupe_key=str(installation_id),
+            payload={"action": "opened"},
+        )
+        make_worker(conn, fake, clone_base).run_once()
+        row = {
+            "github_comment_id": installation_id,
+            "installation_id": installation_id,
+            "repo": "octo/app",
+            "pr_number": pr,
+            "path": "stats.py",
+            "line": 3,
+            "model": "m",
+            "kind": "bug",
+            "thumbs_up": 0,
+            "thumbs_down": 0,
+            "has_suggestion": True,
+            "suggestion_applied": False,
+            "pr_merged": False,
+        }
+        db.save_feedback(conn, [row])
+    everything = {"installations": 1, "jobs": 1, "comment_feedback": 1, "model_usage": 1, "reviews": 1}
+    assert rows_per_table(conn, 99) == rows_per_table(conn, 7) == everything
+
+    db.forget_installation(conn, 99)
+    assert rows_per_table(conn, 99) == dict.fromkeys(everything, 0)
+    assert rows_per_table(conn, 7) == everything
+    assert conn.execute("SELECT count(*) AS n FROM reviews").fetchone()["n"] == 1  # no orphans left behind
+    db.forget_installation(conn, 99)  # a redelivered webhook is harmless
+
+
+def test_uninstalling_during_a_review_leaves_nothing_and_the_worker_goes_on(conn, playground, monkeypatch):
+    _, clone_base, base_sha, head_sha, fake = playground
+    worker = make_worker(conn, fake, clone_base)
+    other = db.connect(TEST_DB)
+    monkeypatch.setattr(
+        "redline.worker.review_files",
+        lambda *args, **kwargs: db.forget_installation(other, 99) or ReviewResult(model="m"),
+    )
+    db.enqueue(conn, 99, "octo/app", 1, head_sha, base_sha, payload={"action": "opened"})
+    db.enqueue(
+        conn,
+        7,
+        "octo/app",
+        1,
+        head_sha,
+        base_sha,
+        kind="command",
+        dedupe_key="900",
+        payload={"author": "octocat", "command": "help", "comment_id": 900, "source": "issue_comment"},
+    )
+    assert worker.run_once()  # must not raise
+    assert rows_per_table(conn, 99) == {"installations": 0, "jobs": 0, "comment_feedback": 0, "model_usage": 0, "reviews": 0}
+    assert worker.run_once()
+    assert conn.execute("SELECT status FROM jobs WHERE installation_id = 7").fetchone()["status"] == "done"
+    other.close()

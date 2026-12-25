@@ -65,6 +65,8 @@ CREATE TABLE IF NOT EXISTS installations (
     api_key_encrypted TEXT,
     updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- The most this account wants to spend per calendar month (UTC). NULL: no limit.
+ALTER TABLE installations ADD COLUMN IF NOT EXISTS monthly_limit_usd DOUBLE PRECISION;
 
 -- What every job's model calls cost (descriptions, reviews, /ask, /test, ...), billed to the
 -- installation's own key. Reviews also keep their own cost; this is the complete total.
@@ -304,13 +306,38 @@ def get_installation(conn, installation_id: int) -> dict | None:
 
 
 def list_installations(conn) -> list[dict]:
-    return conn.execute("SELECT installation_id, account, model, updated_at FROM installations ORDER BY account").fetchall()
+    """Accounts with their own key."""
+    return conn.execute(
+        """SELECT installation_id, account, model, updated_at FROM installations
+           WHERE api_key_encrypted IS NOT NULL ORDER BY account"""
+    ).fetchall()
 
 
-def delete_installation(conn, installation_id: int) -> bool:
-    """Forget an installation's settings and key (it was uninstalled, or the admin removed them)."""
-    row = conn.execute("DELETE FROM installations WHERE installation_id = %s RETURNING 1", (installation_id,)).fetchone()
+def remove_key(conn, installation_id: int) -> bool:
+    """Delete an account's model and key; its spending limit and history stay."""
+    row = conn.execute(
+        """UPDATE installations SET model = NULL, api_key_encrypted = NULL, updated_at = now()
+           WHERE installation_id = %s AND api_key_encrypted IS NOT NULL RETURNING 1""",
+        (installation_id,),
+    ).fetchone()
     return row is not None
+
+
+def forget_installation(conn, installation_id: int) -> None:
+    """Delete everything kept for an account that uninstalled Redline: its key and settings, and its
+    jobs, reviews, feedback and usage. Reviews quote the account's code, so none of it may stay.
+
+    One statement, so it's all or nothing. A review still running for the account can't be saved
+    afterwards, because its job is gone.
+    """
+    conn.execute(
+        """WITH usage AS (DELETE FROM model_usage WHERE installation_id = %(id)s),
+                past AS (DELETE FROM reviews USING jobs WHERE jobs.id = reviews.job_id AND jobs.installation_id = %(id)s),
+                feedback AS (DELETE FROM comment_feedback WHERE installation_id = %(id)s),
+                settings AS (DELETE FROM installations WHERE installation_id = %(id)s)
+           DELETE FROM jobs WHERE installation_id = %(id)s""",
+        {"id": installation_id},
+    )
 
 
 # ------------------------------------------------------------------ feedback
@@ -351,6 +378,16 @@ def feedback_summary(conn, installation_id: int | None = None) -> list[dict]:
            GROUP BY 1, 2 ORDER BY 1, 2""",
         {"inst": installation_id},
     ).fetchall()
+
+
+def month_spend(conn, installation_id: int) -> float:
+    """What the account's model calls have cost since the start of this month (UTC)."""
+    row = conn.execute(
+        """SELECT coalesce(sum(cost_usd), 0) AS usd FROM model_usage
+           WHERE installation_id = %s AND created_at >= date_trunc('month', now(), 'UTC')""",
+        (installation_id,),
+    ).fetchone()
+    return float(row["usd"])
 
 
 def save_usage(conn, job: Job, what: str, model: str, calls: int, cost_usd: float) -> None:

@@ -40,7 +40,7 @@ from redline.core.context import gather_context
 from redline.core.diff import load_diff, restrict_to_new_changes
 from redline.core.engine import ReviewConfig, review_files
 from redline.core.lang import is_test_path
-from redline.core.llm import LLM, LLMError
+from redline.core.llm import LLM, LLMError, SpendLimitReached
 from redline.core.models import ReviewResult
 from redline.feedback import SUGGESTION, comment_kind, suggestion_applied
 from redline.feedback import collect as collect_feedback
@@ -51,6 +51,7 @@ from redline.github.format import (
     comment_body,
     is_redline_comment,
     mark_fixed,
+    not_reviewed,
     review_comments,
     review_summary,
     status_description,
@@ -286,9 +287,14 @@ class Worker:
             return "posted help"
         try:
             review_config = self.config(job)
+            if review_config.budget is not None:
+                review_config.budget.check(review_config.model)  # before fetching anything
         except installations.NoModelConfigured as exc:
-            self._report_no_model(gh, job, head, str(exc))
+            self._report_paused(gh, job, head, "No AI model set up for Redline on this account", str(exc))
             raise Skip("no model configured for this installation") from exc
+        except SpendLimitReached as exc:
+            self._report_paused(gh, job, head, exc.status, str(exc))
+            raise Skip(exc.status) from exc
 
         with tempfile.TemporaryDirectory(prefix="redline-") as tmp:
             co = Checkout(Path(tmp), f"{self.clone_base}/{job.repo}.git", self.tokens(job.installation_id), job.pr_number)
@@ -303,6 +309,9 @@ class Worker:
                 if job.kind == "pr_event":
                     return run.automatic(job.payload.get("action", ""))
                 return run.command(command, job.payload.get("args", ""))
+            except SpendLimitReached as exc:  # reached partway through this job
+                self._report_paused(gh, job, head, exc.status, str(exc))
+                raise Skip(exc.status) from exc
             finally:
                 # Every model call is billed to the account's key, even when a later GitHub step fails.
                 if run.llm.usage.calls:
@@ -356,14 +365,15 @@ class Worker:
         else:
             gh.comment(job.repo, job.pr_number, body)
 
-    def _report_no_model(self, gh: GitHubClient, job: db.Job, head: str, message: str) -> None:
+    def _report_paused(self, gh: GitHubClient, job: db.Job, head: str, status: str, reply: str) -> None:
+        """The account has to change something before Redline can go on: say so on the check, or to whoever asked."""
         try:
             if job.kind == "pr_event":
-                gh.set_status(job.repo, head, "error", "No AI model set up for Redline on this account")
+                gh.set_status(job.repo, head, "error", status)
             else:
-                self._reply(gh, job, f"⚠️ {message}")
+                self._reply(gh, job, f"⚠️ {reply}")
         except (GitHubError, httpx.HTTPError) as exc:
-            log.warning("job %s: could not report missing model: %s", job.id, exc)
+            log.warning("job %s: could not report %r: %s", job.id, status, exc)
 
     def _report_failure(self, job: db.Job, message: str) -> None:
         try:
@@ -384,7 +394,12 @@ class _Run:
     ):
         self.w, self.gh, self.job, self.pr, self.head, self.co, self.cfg, self.files = w, gh, job, pr, head, co, cfg, files
         self.base_config = base_config
-        self.llm = LLM(self.base_config.model, api_key=self.base_config.api_key, extra=self.base_config.llm_kwargs)
+        self.llm = LLM(
+            self.base_config.model,
+            api_key=self.base_config.api_key,
+            extra=self.base_config.llm_kwargs,
+            budget=self.base_config.budget,
+        )
         self._context: str | None = None
 
     @property
@@ -449,15 +464,15 @@ class _Run:
         )
         self.gh.set_status(self.job.repo, self.head, "pending", "Reviewing…")
         result = review_files(files, config, self.llm, repo=self.co.workdir, head=self.head)
-        review_id = self._post_review(result, since, files_reviewed=len(files))
+        n = len(files) - len(result.skipped_files)
+        review_id = self._post_review(result, since, files_reviewed=n)
         if not result.comments and self.job.kind == "command":
             # Automatic reviews stay quiet when there's nothing to say; a /review someone typed gets an answer.
-            n = len(files)
             self.w._reply(
                 self.gh,
                 self.job,
-                f"### 🔍 Redline found no issues\n\nReviewed {n} file{'s' if n != 1 else ''} in this pull request."
-                f"\n\n<sub>{self.llm.model} · {result.latency_s:.0f} s</sub>",
+                f"### 🔍 Redline found no issues\n\nReviewed {n} file{'s' if n != 1 else ''} in this pull request"
+                f"{not_reviewed(result)}.\n\n<sub>{self.llm.model} · {result.latency_s:.0f} s</sub>",
             )
         db.save_review(self.w.conn, self.job, result, review_id, head_sha=self.head)
         status = status_description(result)

@@ -55,7 +55,8 @@ class ReviewResult(BaseModel):
     comments: list[ReviewComment] = Field(default_factory=list)
     dropped: list[DroppedComment] = Field(default_factory=list)
     model: str
-    skipped_files: list[str] = Field(default_factory=list)  # left out of a very large PR
+    skipped_files: list[str] = Field(default_factory=list)  # left out of a very large PR, or past the spending limit
+    limit_reached: bool = False  # the account's monthly spending limit cut the review short
     calls: int = 0
     cached_calls: int = 0
     cost_usd: float = 0.0

@@ -115,3 +115,27 @@ def test_review_cap_names_skipped_files(make_repo, monkeypatch, tmp_path):
     result = review_files(files, ReviewConfig(model=llm.model), llm)
     assert result.calls == 1 and result.skipped_files == ["b.py"]
     assert "1 lowest-priority file was not reviewed: `b.py`" in review_summary(result)
+
+
+def test_a_spending_limit_reached_midway_keeps_the_findings_so_far(make_repo, monkeypatch):
+    import json
+
+    from redline.core import engine
+    from redline.core.llm import AccountBudget
+    from redline.github.format import review_summary, status_description
+
+    monkeypatch.setenv("REDLINE_CACHE", "off")  # as hosted; a cached answer is free, so the limit lets it through
+    repo, base, head = make_repo({"stats.py": BASE, "b.py": BASE}, {"stats.py": HEAD, "b.py": HEAD})
+    monkeypatch.setattr(engine, "batch_files", lambda files: [[f] for f in sorted(files, key=lambda f: f.path, reverse=True)])
+    config = engine.ReviewConfig(
+        model="openai/gpt-4o-mini",
+        llm_kwargs={"mock_response": json.dumps({"comments": [comment().model_dump()]})},
+        budget=AccountBudget(limit_usd=0.000001, spent_usd=0.0, resumes="January 1"),  # room for one call
+    )
+    result = engine.review(repo, base, head, config)
+    assert [c.path for c in result.comments] == ["stats.py"] and result.calls == 1
+    assert result.limit_reached and result.skipped_files == ["b.py"]
+    assert "monthly AI spending limit was reached, so the 1 lowest-priority file was not reviewed: `b.py`" in review_summary(
+        result
+    )
+    assert status_description(result) == "1 issue · most severe: major · 1 file not reviewed: spending limit reached"
