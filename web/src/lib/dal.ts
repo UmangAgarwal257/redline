@@ -7,6 +7,7 @@ import { cache } from "react";
 import { db } from "./db";
 import { canManage, GitHubError, listAccessibleRepos, listInstallations, type Installation } from "./github";
 import { listModels } from "./key-check";
+import { nextMonth } from "./limit";
 import { MODEL_NOTES, providerById } from "./providers";
 import { commentFeedback, installations, jobs, modelUsage, reviews } from "./schema";
 import { decryptKey } from "./secrets";
@@ -63,6 +64,34 @@ export const getAccount = cache(async (installationId: number) => {
     Promise.all([listAccessibleRepos(session.token, installationId), canManage(session.token, session.login, account.account)]),
   );
   return { ...account, repos, canManage: manageable };
+});
+
+/**
+ * The account's monthly spending limit, or null when it can't apply (no key of its own). This month's
+ * spend is counted the way the worker counts it. It covers every repository, including ones this
+ * person may not see, so only people who manage the account get the amounts.
+ */
+export const getSpendingLimit = cache(async (installationId: number) => {
+  const account = await getAccount(installationId);
+  if (!account?.hasOwnKey) return null;
+  const [[settings], [spent]] = await Promise.all([
+    db()
+      .select({ limitUsd: installations.monthlyLimitUsd })
+      .from(installations)
+      .where(eq(installations.installationId, installationId)),
+    db()
+      .select({ usd: sql<number>`coalesce(sum(${modelUsage.costUsd}), 0)`.mapWith(Number) })
+      .from(modelUsage)
+      .where(
+        and(eq(modelUsage.installationId, installationId), sql`${modelUsage.createdAt} >= date_trunc('month', now(), 'UTC')`),
+      ),
+  ]);
+  const limitUsd = settings?.limitUsd ?? null;
+  return {
+    paused: limitUsd !== null && spent.usd >= limitUsd,
+    startsOver: nextMonth(),
+    amounts: account.canManage ? { limitUsd, spentUsd: spent.usd } : null,
+  };
 });
 
 export type ActivityRow = {

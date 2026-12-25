@@ -48,6 +48,8 @@ export const installations = pgTable("installations", {
   account: text("account").notNull(),
   model: text("model"),
   apiKeyEncrypted: text("api_key_encrypted"),
+  /** Most to spend per calendar month (UTC); null for no limit. The worker enforces it. */
+  monthlyLimitUsd: doublePrecision("monthly_limit_usd"),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 

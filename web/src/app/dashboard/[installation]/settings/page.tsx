@@ -3,10 +3,12 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 
 import { Skeleton } from "@/components/ui/skeleton";
-import { getAccount, getModelChoices } from "@/lib/dal";
+import { getAccount, getModelChoices, getSpendingLimit } from "@/lib/dal";
+import { usd } from "@/lib/format";
 import { RECOMMENDED } from "@/lib/providers";
 
 import { KeyForm } from "./key-form";
+import { LimitForm } from "./limit-form";
 import { ModelPicker } from "./model-picker";
 
 export const metadata = { title: "AI model and key · Redline" };
@@ -62,6 +64,7 @@ async function Settings({ params }: { params: Params }) {
     );
   }
   const [provider, ...rest] = (account.model ?? `${RECOMMENDED.provider}/${RECOMMENDED.model}`).split("/");
+  const limit = await getSpendingLimit(id);
   return (
     <div className="mt-8 space-y-12">
       {account.hasOwnKey && (
@@ -75,6 +78,25 @@ async function Settings({ params }: { params: Params }) {
           <Suspense fallback={<PickerSkeleton />}>
             <Models installationId={id} />
           </Suspense>
+        </section>
+      )}
+      {limit?.amounts && (
+        <section aria-labelledby="limit" className="space-y-4">
+          <div className="space-y-1">
+            <h2 id="limit" className="text-xl font-semibold">
+              Monthly spending limit
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              Redline stops for the rest of the month once it has spent this much on your key. It has spent{" "}
+              {usd(limit.amounts.spentUsd)} so far this month.
+            </p>
+            {limit.paused && (
+              <p className="text-sm text-destructive">
+                Paused: this month&apos;s limit is reached. Redline starts again on {limit.startsOver}, or when you raise the limit.
+              </p>
+            )}
+          </div>
+          <LimitForm installationId={id} limitUsd={limit.amounts.limitUsd} startsOver={limit.startsOver} />
         </section>
       )}
       <section aria-labelledby="key" className="space-y-4">

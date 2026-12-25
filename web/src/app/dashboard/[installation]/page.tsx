@@ -5,7 +5,7 @@ import { Suspense } from "react";
 import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { getAccount, getActivity } from "@/lib/dal";
+import { getAccount, getActivity, getSpendingLimit } from "@/lib/dal";
 import { plural, timeAgo, usd } from "@/lib/format";
 
 /** The page outline renders right away; the account's data streams in below it. */
@@ -27,7 +27,7 @@ async function Overview({ params }: { params: PageProps<"/dashboard/[installatio
   if (!Number.isSafeInteger(id)) notFound();
   const account = await getAccount(id);
   if (!account) notFound();
-  const activity = await getActivity(id);
+  const [activity, limit] = await Promise.all([getActivity(id), getSpendingLimit(id)]);
   const login = account.account.login;
 
   return (
@@ -46,10 +46,22 @@ async function Overview({ params }: { params: PageProps<"/dashboard/[installatio
           ) : (
             <p className="text-sm text-muted-foreground">No key added yet. Add one so Redline can review pull requests here.</p>
           )}
+          {limit?.paused ? (
+            <p className="text-sm text-destructive">
+              Paused: this month&apos;s spending limit is reached. Redline starts again on {limit.startsOver}
+              {account.canManage && ", or when you raise the limit"}.
+            </p>
+          ) : (
+            limit?.amounts?.limitUsd != null && (
+              <p className="text-sm text-muted-foreground">
+                {usd(limit.amounts.spentUsd)} of your {usd(limit.amounts.limitUsd)} limit spent this month.
+              </p>
+            )
+          )}
         </div>
         {account.canManage ? (
           <Link href={`/dashboard/${id}/settings`} className={buttonVariants({ variant: account.hasOwnKey ? "outline" : "default" })}>
-            {account.hasOwnKey ? "Change model or key" : "Add a key"}
+            {account.hasOwnKey ? "Model, key and limit" : "Add a key"}
           </Link>
         ) : (
           <p className="max-w-xs text-xs text-muted-foreground">

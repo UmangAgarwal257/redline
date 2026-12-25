@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useId, useState } from "react";
+import { useActionState, useId, useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -18,20 +18,22 @@ const OTHER = "__other";
 
 /** Switch between the models the stored key can use. Saving is explicit, never on change. */
 export function ModelPicker({ installationId, current, suggested, others }: Props) {
-  const [state, action, pending] = useActionState(switchModel.bind(null, installationId), { status: "idle" } as KeyFormState);
+  const [state, action, pending] = useActionState(async (prev: KeyFormState, formData: FormData) => {
+    const result = await switchModel(installationId, prev, formData);
+    // Toast here, not in an effect: the page rebuilds this picker for the new model before an effect would run.
+    if (result.status === "saved" && result.message) toast.success(result.message);
+    return { ...result, round: (prev.round ?? 0) + 1 };
+  }, { status: "idle" } as KeyFormState);
   const inSuggested = suggested.some((m) => m.id === current);
   const [choice, setChoice] = useState(inSuggested ? current : OTHER);
   const [other, setOther] = useState(inSuggested ? (others[0] ?? "") : current);
   const selectId = useId();
   const chosen = choice === OTHER ? other : choice;
 
-  useEffect(() => {
-    if (state.status === "saved" && state.message) toast.success(state.message);
-  }, [state]);
-
   return (
     <form action={action} className="max-w-xl space-y-4" aria-busy={pending}>
-      <fieldset className="space-y-2">
+      {/* React resets the form after each submission. Rebuilding the choices keeps the picked one selected if it failed. */}
+      <fieldset key={state.round ?? 0} className="space-y-2">
         <legend className="sr-only">Model</legend>
         {suggested.map((m) => (
           <Option key={m.id} value={m.id} checked={choice === m.id} onChange={setChoice} current={m.id === current}>
@@ -49,7 +51,7 @@ export function ModelPicker({ installationId, current, suggested, others }: Prop
                 </label>
                 <select
                   id={selectId}
-                  value={other}
+                  defaultValue={other}
                   onChange={(e) => setOther(e.target.value)}
                   className="mt-2 h-9 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
                 >

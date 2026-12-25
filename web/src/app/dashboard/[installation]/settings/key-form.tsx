@@ -76,7 +76,8 @@ function KeyFields({
           <select
             id={ids.provider}
             name="provider"
-            value={provider}
+            // Not `value`: React resets the form after each submission, and a reset only knows about defaults.
+            defaultValue={startProvider}
             onChange={(e) => setProvider(e.target.value)}
             aria-invalid={errors.provider ? true : undefined}
             className="h-9 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
