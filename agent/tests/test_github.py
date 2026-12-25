@@ -278,3 +278,38 @@ def test_resend_only_deliveries_that_never_got_through():
         {"id": 10, "guid": "twice", "status_code": 0, "delivered_at": at(5)},  # resend the newest attempt
     ]
     assert sorted(missed(deliveries, now, timedelta(hours=6))) == [1, 10]
+
+
+def test_can_write_follows_github_permissions():
+    import httpx
+
+    from redline.github.client import GitHubClient, GitHubError
+
+    answers = {"owner": "admin", "maintainer": "write", "triager": "read", "stranger": "read", "blocked": "none"}
+    asked = []
+
+    def github(request: httpx.Request) -> httpx.Response:
+        login = request.url.path.split("/")[5]
+        asked.append(login)
+        if login == "outage":
+            return httpx.Response(502)
+        if login not in answers:
+            return httpx.Response(404, json={"message": f"{login} is not a user"})
+        return httpx.Response(200, json={"permission": answers[login]})
+
+    gh = GitHubClient("t", transport=httpx.MockTransport(github), base_url="https://api.github.test")
+    can = {who: gh.can_write("octo/app", who) for who in [*answers, "ghost"]}
+    assert can == {"owner": True, "maintainer": True, "triager": False, "stranger": False, "blocked": False, "ghost": False}
+    asked.clear()
+    assert gh.can_write("octo/app", "") is False and asked == []  # a deleted account: nobody to ask about
+    with pytest.raises(GitHubError):
+        gh.can_write("octo/app", "outage")  # unknown isn't "no": the job is retried
+
+
+def test_pull_request_jobs_record_who_pushed():
+    payload = {**pr_payload("synchronize"), "sender": {"login": "octocat", "type": "User"}}
+    assert parse_event("pull_request", payload).payload == {
+        "action": "synchronize",
+        "sender": "octocat",
+        "sender_type": "User",
+    }

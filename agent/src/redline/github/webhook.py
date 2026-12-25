@@ -74,7 +74,12 @@ def _pull_request(payload: dict) -> Task | None:
         pr_number=pr["number"],
         head_sha=pr["head"]["sha"],
         base_sha=pr["base"]["sha"],
-        payload={"action": payload["action"]},
+        payload={
+            "action": payload["action"],
+            # Who opened or pushed: the worker checks they may spend the account's AI key.
+            "sender": payload.get("sender", {}).get("login", ""),
+            "sender_type": payload.get("sender", {}).get("type", ""),
+        },
     )
 
 

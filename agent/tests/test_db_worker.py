@@ -100,6 +100,9 @@ class FakeGitHub:
         self.body = body
         self.review_comments: list[dict] = []
         self.files: dict[tuple[str, str], str] = {}  # (path, ref) -> text, for the contents API
+        self.permissions = {"octocat": "admin"}  # everyone else can only read, as on a public repo
+        self.author = {"login": "octocat", "type": "User"}
+        self.head_repo_id = 1  # the PR's branch is in the repo itself; a fork has another id
         self.calls: list[tuple[str, str, dict | None]] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -113,10 +116,16 @@ class FakeGitHub:
                     "state": self.state,
                     "title": "Add stats",
                     "body": self.body,
-                    "head": {"sha": self.head_sha},
-                    "base": {"sha": self.base_sha},
+                    "user": self.author,
+                    "head": {"sha": self.head_sha, "repo": {"id": self.head_repo_id}},
+                    "base": {"sha": self.base_sha, "repo": {"id": 1}},
                 },
             )
+        if path.startswith("/repos/octo/app/collaborators/"):
+            if self.permissions is None:
+                return httpx.Response(500, json={"message": "GitHub is having a moment"})
+            login = path.split("/")[5]
+            return httpx.Response(200, json={"permission": self.permissions.get(login, "read")})
         if path == "/repos/octo/app/pulls/1" and request.method == "PATCH":
             self.body = body["body"]
             return httpx.Response(200, json={})
@@ -273,7 +282,7 @@ def test_ask_command_replies_in_conversation(conn, playground):
         "",
         kind="command",
         dedupe_key="501",
-        payload={"command": "ask", "args": "why +1?", "comment_id": 501, "source": "issue_comment"},
+        payload={"author": "octocat", "command": "ask", "args": "why +1?", "comment_id": 501, "source": "issue_comment"},
     )
     make_worker(conn, fake, clone_base).run_once()
     [reply] = fake.posted("/issues/1/comments")
@@ -295,7 +304,14 @@ def test_ask_in_inline_thread_replies_in_that_thread(conn, playground):
         "",
         kind="command",
         dedupe_key="502",
-        payload={"command": "ask", "args": "is this safe?", "comment_id": 502, "source": "review_comment", "thread": thread},
+        payload={
+            "author": "octocat",
+            "command": "ask",
+            "args": "is this safe?",
+            "comment_id": 502,
+            "source": "review_comment",
+            "thread": thread,
+        },
     )
     make_worker(conn, fake, clone_base).run_once()
     assert len(fake.posted("/pulls/1/comments/400/replies")) == 1
@@ -316,7 +332,7 @@ def test_help_and_changelog_commands(conn, playground):
             "",
             kind="command",
             dedupe_key=str(600 + i),
-            payload={"command": name, "args": "", "comment_id": 600 + i, "source": "issue_comment"},
+            payload={"author": "octocat", "command": name, "args": "", "comment_id": 600 + i, "source": "issue_comment"},
         )
         worker.run_once()
     help_reply, changelog_reply = [b["body"] for b in fake.posted("/issues/1/comments")]
@@ -370,7 +386,7 @@ def test_improve_command_skips_lines_with_bug_comments(conn, playground):
         "",
         kind="command",
         dedupe_key="700",
-        payload={"command": "improve", "args": "", "comment_id": 700, "source": "issue_comment"},
+        payload={"author": "octocat", "command": "improve", "args": "", "comment_id": 700, "source": "issue_comment"},
     )
     make_worker(conn, fake, clone_base, {**CANNED, "suggestions": [suggestion]}).run_once()
     assert fake.posted("/reviews") == []
@@ -389,7 +405,7 @@ def test_test_command_posts_tests_marked_not_run(conn, playground, monkeypatch):
         "",
         kind="command",
         dedupe_key="800",
-        payload={"command": "test", "args": "", "comment_id": 800, "source": "issue_comment"},
+        payload={"author": "octocat", "command": "test", "args": "", "comment_id": 800, "source": "issue_comment"},
     )
     make_worker(conn, fake, clone_base).run_once()
     [reply] = fake.posted("/issues/1/comments")
@@ -414,7 +430,7 @@ def test_test_command_runs_tests_in_sandbox(conn, playground, monkeypatch, tmp_p
         "",
         kind="command",
         dedupe_key="801",
-        payload={"command": "test", "args": "", "comment_id": 801, "source": "issue_comment"},
+        payload={"author": "octocat", "command": "test", "args": "", "comment_id": 801, "source": "issue_comment"},
     )
     make_worker(conn, fake, clone_base).run_once()
     [reply] = fake.posted("/issues/1/comments")
@@ -620,7 +636,7 @@ def test_review_command_says_so_when_nothing_is_found(conn, playground):
         head_sha,
         base_sha,
         kind="command",
-        payload={"command": "review", "args": "", "comment_id": 503, "source": "issue_comment"},
+        payload={"author": "octocat", "command": "review", "args": "", "comment_id": 503, "source": "issue_comment"},
         dedupe_key="503",
     )
     make_worker(conn, fake, clone_base, {**CANNED, "comments": []}).run_once()
@@ -643,7 +659,7 @@ def test_test_command_never_targets_a_test_file(conn, make_repo, tmp_path, monke
         head_sha,
         base_sha,
         kind="command",
-        payload={"command": "test", "args": "", "comment_id": 504, "source": "issue_comment"},
+        payload={"author": "octocat", "command": "test", "args": "", "comment_id": 504, "source": "issue_comment"},
         dedupe_key="504",
     )
     make_worker(conn, fake, clone_base).run_once()
@@ -662,7 +678,7 @@ def test_every_job_records_what_its_model_calls_cost(conn, playground):
         head_sha,
         base_sha,
         kind="command",
-        payload={"command": "ask", "args": "why?", "comment_id": 505, "source": "issue_comment"},
+        payload={"author": "octocat", "command": "ask", "args": "why?", "comment_id": 505, "source": "issue_comment"},
         dedupe_key="505",
     )
     worker = make_worker(conn, fake, clone_base)
@@ -713,7 +729,7 @@ def test_an_unexpected_error_fails_one_job_and_the_worker_goes_on(conn, playgrou
         head_sha,
         base_sha,
         kind="command",
-        payload={"command": "ask", "args": "why?", "comment_id": 600, "source": "issue_comment"},
+        payload={"author": "octocat", "command": "ask", "args": "why?", "comment_id": 600, "source": "issue_comment"},
         dedupe_key="600",
     )
     worker = make_worker(conn, fake, clone_base)
@@ -741,3 +757,105 @@ def test_a_job_that_keeps_killing_the_worker_is_given_up(conn):
         db.recover_stuck(conn)
     assert conn.execute("SELECT status FROM jobs").fetchone()["status"] == "failed"
     assert db.claim(conn) is None
+
+
+# ------------------------- only people with write access can spend the AI key
+
+STRANGER = {"login": "stranger", "type": "User"}
+
+
+def run_job(conn, fake, clone_base, base_sha, *, kind="pr_event", key="", **payload):
+    """Queue one job, run it, and return (job row, number of paid model calls)."""
+    db.enqueue(conn, 99, "octo/app", 1, fake.head_sha, base_sha, kind=kind, payload=payload, dedupe_key=key)
+    make_worker(conn, fake, clone_base).run_once()
+    job = conn.execute("SELECT id, status, error FROM jobs ORDER BY id DESC LIMIT 1").fetchone()
+    calls = conn.execute("SELECT coalesce(sum(calls), 0) AS n FROM model_usage WHERE job_id = %s", (job["id"],)).fetchone()["n"]
+    return job, calls
+
+
+@pytest.mark.parametrize("command", ["ask", "review", "test", "describe", "improve", "docs", "changelog", "help"])
+def test_commands_from_people_without_write_access_do_nothing(conn, playground, command):
+    _, clone_base, base_sha, _, fake = playground
+    job, calls = run_job(
+        conn,
+        fake,
+        clone_base,
+        base_sha,
+        kind="command",
+        key="700",
+        command=command,
+        args="why?",
+        author="stranger",
+        comment_id=700,
+        source="issue_comment",
+    )
+    assert (job["status"], calls) == ("skipped", 0)
+    assert fake.posted("/issues/1/comments") == [] and fake.posted("/reviews") == [] and fake.body == "Author notes."
+    assert fake.posted("/issues/comments/700/reactions") == [{"content": "confused"}]
+
+
+def test_a_strangers_pr_waits_for_someone_with_write_access(conn, playground):
+    _, clone_base, base_sha, head_sha, fake = playground
+    fake.author, fake.head_repo_id = STRANGER, 2
+    job, calls = run_job(conn, fake, clone_base, base_sha, action="opened", sender="stranger", sender_type="User")
+    assert (job["status"], calls) == ("skipped", 0)
+    assert fake.body == "Author notes." and fake.posted("/reviews") == []
+    [status] = fake.posted(f"/statuses/{head_sha}")
+    assert (status["state"], status["description"]) == ("pending", "Waiting: someone with write access can comment /review")
+
+    # A maintainer asks for the review...
+    job, calls = run_job(
+        conn,
+        fake,
+        clone_base,
+        base_sha,
+        kind="command",
+        key="701",
+        command="review",
+        args="",
+        author="octocat",
+        comment_id=701,
+        source="issue_comment",
+    )
+    assert (job["status"], calls) == ("done", 1) and len(fake.posted("/reviews")) == 1
+
+    # ...which doesn't open the door for the stranger's next pushes.
+    job, calls = run_job(
+        conn, fake, clone_base, base_sha, key="push", action="synchronize", sender="stranger", sender_type="User"
+    )
+    assert (job["status"], calls) == ("skipped", 0)
+
+
+def test_a_repo_with_automatic_reviews_off_is_not_shown_as_waiting(conn, playground):
+    _, clone_base, base_sha, head_sha, fake = playground
+    fake.author, fake.head_repo_id = STRANGER, 2
+    fake.files = {(".redline.toml", base_sha): "[review]\nauto = false\n"}
+    job, calls = run_job(conn, fake, clone_base, base_sha, action="opened", sender="stranger", sender_type="User")
+    assert (job["status"], calls) == ("skipped", 0) and fake.posted(f"/statuses/{head_sha}") == []
+
+
+@pytest.mark.parametrize(
+    "author, sender, head_repo_id, reviewed",
+    [
+        ({"login": "octocat", "type": "User"}, ("octocat", "User"), 2, True),  # a maintainer working from their fork
+        ({"login": "octocat", "type": "User"}, ("stranger", "User"), 2, False),  # someone else pushes to that fork
+        (STRANGER, ("octocat", "User"), 2, False),  # a maintainer's push doesn't vouch for the stranger's PR
+        (STRANGER, ("stranger", "User"), 1, False),  # a stranger proposing one of the repo's own branches
+        ({"login": "dependabot[bot]", "type": "Bot"}, ("dependabot[bot]", "Bot"), 1, True),  # a bot the owner installed
+        ({"login": "octocat", "type": "User"}, ("Copilot", "Bot"), 1, True),  # Copilot's agent pushing to your PR
+        ({"login": "their-bot[bot]", "type": "Bot"}, ("their-bot[bot]", "Bot"), 2, False),  # a stranger's bot, from a fork
+        ({"login": "their-bot[bot]", "type": "Bot"}, ("their-bot[bot]", "Bot"), None, False),  # the fork is gone
+    ],
+)
+def test_automatic_reviews_need_a_trusted_author_and_pusher(conn, playground, author, sender, head_repo_id, reviewed):
+    _, clone_base, base_sha, _, fake = playground
+    fake.author, fake.head_repo_id = author, head_repo_id
+    job, calls = run_job(conn, fake, clone_base, base_sha, action="synchronize", sender=sender[0], sender_type=sender[1])
+    assert (job["status"] == "done", calls > 0) == (reviewed, reviewed), job
+
+
+def test_nothing_runs_while_github_cannot_say_who_has_access(conn, playground):
+    _, clone_base, base_sha, _, fake = playground
+    fake.permissions = None
+    job, calls = run_job(conn, fake, clone_base, base_sha, action="opened", sender="octocat", sender_type="User")
+    assert (job["status"], calls) == ("queued", 0)  # tried again later, not run and not dropped

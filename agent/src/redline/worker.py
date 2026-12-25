@@ -10,7 +10,9 @@ Two kinds of jobs:
   its suggested fixes were committed (GitHub sends no webhook for reactions).
 
 Each job runs on its installation's own model and key when it has stored one
-(see installations.py), otherwise on the server's.
+(see installations.py), otherwise on the server's. Because that key pays for every
+model call, only people with write access to the repo can set one off: anyone else's
+commands are ignored, and their PRs wait until someone with write access types /review.
 
 Every job fetches just enough of the repo into a temp folder to diff the PR and
 read related code, then posts its results to GitHub. Run several workers for
@@ -274,8 +276,11 @@ class Worker:
             raise Skip("PR has newer commits")
 
         command = job.payload.get("command")
+        if not self._may_spend(gh, job, pr):
+            self._decline(gh, job, pr)
+            raise Skip("needs someone with write access to the repo")
         if command:
-            self._acknowledge(gh, job)
+            self._react(gh, job, "eyes")  # so the author knows it was picked up
         if command == "help":
             self._reply(gh, job, help_text())
             return "posted help"
@@ -309,10 +314,38 @@ class Worker:
     def _gh(self, job: db.Job) -> GitHubClient:
         return GitHubClient(self.tokens(job.installation_id), transport=self.transport, base_url=self.api_base)
 
-    def _acknowledge(self, gh: GitHubClient, job: db.Job) -> None:
-        """React 👀 to the command comment so the author knows it was picked up."""
+    def _may_spend(self, gh: GitHubClient, job: db.Job, pr: dict) -> bool:
+        """Whether everyone behind this job has write access to the repo.
+
+        For a command that's whoever typed it. For an automatic review it's the PR's author and
+        whoever pushed, who can differ: a maintainer can open a PR from a contributor's fork.
+        """
+        if job.payload.get("command"):
+            return gh.can_write(job.repo, job.payload.get("author", ""))
+        author = pr.get("user") or {}
+        people = {author.get("login", ""): author.get("type")}
+        if job.payload.get("sender"):
+            people[job.payload["sender"]] = job.payload.get("sender_type")
+        # GitHub has no permission level for bots. One the owner installed (Dependabot, Copilot's
+        # agent) pushes to a branch of this repo; a stranger's bot can only work from a fork.
+        head_repo, base_repo = pr["head"].get("repo") or {}, pr["base"].get("repo") or {}
+        own_branch = head_repo.get("id") is not None and head_repo.get("id") == base_repo.get("id")
+        return all(own_branch if kind == "Bot" else gh.can_write(job.repo, login) for login, kind in people.items())
+
+    def _decline(self, gh: GitHubClient, job: db.Job, pr: dict) -> None:
+        """Show that nothing ran, without a comment: strangers could make Redline spam the PR with those."""
+        if job.payload.get("command"):
+            self._react(gh, job, "confused")
+            return
+        # A repo that turned automatic reviews off isn't waiting for anything.
+        if parse_config(gh.get_file_text(job.repo, ".redline.toml", pr["base"]["sha"])).review.auto:
+            waiting = "Waiting: someone with write access can comment /review"
+            gh.set_status(job.repo, pr["head"]["sha"], "pending", waiting)
+
+    def _react(self, gh: GitHubClient, job: db.Job, emoji: str) -> None:
+        """Answer the command comment with a reaction; not worth failing the job over."""
         try:
-            gh.react(job.repo, job.payload["comment_id"], "eyes", review_comment=job.payload.get("source") == "review_comment")
+            gh.react(job.repo, job.payload["comment_id"], emoji, review_comment=job.payload.get("source") == "review_comment")
         except (GitHubError, httpx.HTTPError, KeyError):
             pass
 

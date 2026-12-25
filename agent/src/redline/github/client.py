@@ -1,6 +1,7 @@
 """The few GitHub REST calls Redline needs, using an installation token."""
 
 import base64
+from urllib.parse import quote
 
 import httpx
 
@@ -29,6 +30,18 @@ class GitHubClient:
         if resp.status_code >= 400:
             raise GitHubError(f"{method} {path} -> {resp.status_code}: {resp.text[:300]}")
         return resp.json() if resp.content else {}
+
+    def can_write(self, repo: str, login: str) -> bool:
+        """Whether this person can push to the repo. Anyone GitHub doesn't know there can't."""
+        if not login:
+            return False
+        path = f"/repos/{repo}/collaborators/{quote(login, safe='')}/permission"
+        resp = self._http.get(path)
+        if resp.status_code == 404:
+            return False
+        if resp.status_code >= 400:
+            raise GitHubError(f"GET {path} -> {resp.status_code}: {resp.text[:300]}")
+        return resp.json().get("permission") in ("admin", "write")  # "maintain" is reported as write
 
     def get_pull(self, repo: str, number: int) -> dict:
         return self._request("GET", f"/repos/{repo}/pulls/{number}")
