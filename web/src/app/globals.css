@@ -1,139 +1,159 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
+@import "../components/proof.css";
 
 @custom-variant dark (&:is(.dark *));
 
+/* The design is described in brand.md: a printer's proof. A white sheet on a pale blue board, ink for
+   everything you read or press, and a red pen only where something is marked or wrong. */
+
 @theme inline {
+  --font-sans: var(--recursive-text), ui-sans-serif, system-ui, sans-serif;
+  --font-sans--font-variation-settings: "MONO" 0;
+  --font-mono: var(--recursive-text), ui-monospace, monospace;
+  --font-mono--font-variation-settings: "MONO" 1;
+  --font-pen: var(--recursive-pen), var(--recursive-text), sans-serif;
+  --font-pen--font-variation-settings: "MONO" 0, "CASL" 1, "slnt" -15;
+
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-sans);
-  --font-mono: var(--font-geist-mono);
-  --font-heading: var(--font-sans);
-  --color-sidebar-ring: var(--sidebar-ring);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar: var(--sidebar);
-  --color-chart-5: var(--chart-5);
-  --color-chart-4: var(--chart-4);
-  --color-chart-3: var(--chart-3);
-  --color-chart-2: var(--chart-2);
-  --color-chart-1: var(--chart-1);
-  --color-ring: var(--ring);
-  --color-input: var(--input);
-  --color-border: var(--border);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
   --color-success: var(--success);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-accent: var(--accent);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-muted: var(--muted);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-secondary: var(--secondary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-primary: var(--primary);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-popover: var(--popover);
-  --color-card-foreground: var(--card-foreground);
-  --color-card: var(--card);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-pen: var(--pen);
+
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
 }
 
 :root {
-  /* Light mode: Graphite Crimson (see brand.md) */
-  --background: oklch(0.980 0.002 260);
-  --foreground: oklch(0.200 0.005 260);
-  --card: oklch(1.000 0.000 0);
-  --card-foreground: oklch(0.200 0.005 260);
-  --popover: oklch(1.000 0.000 0);
-  --popover-foreground: oklch(0.200 0.005 260);
-  --primary: oklch(0.480 0.180 15);
-  --primary-foreground: oklch(0.985 0.005 15);
-  --secondary: oklch(0.940 0.007 260);
-  --secondary-foreground: oklch(0.200 0.005 260);
-  --muted: oklch(0.950 0.002 260);
-  --muted-foreground: oklch(0.450 0.005 260);
-  --accent: oklch(0.930 0.012 240);
-  --accent-foreground: oklch(0.200 0.005 260);
-  --destructive: oklch(0.550 0.190 38);
-  --success: oklch(0.520 0.140 150);
-  --border: oklch(0.900 0.002 260);
-  --input: oklch(0.960 0.002 260);
-  --ring: oklch(0.480 0.180 15);
-  --chart-1: oklch(0.480 0.180 15);
-  --chart-2: oklch(0.450 0.005 260);
-  --chart-3: oklch(0.600 0.005 260);
-  --chart-4: oklch(0.750 0.005 260);
-  --chart-5: oklch(0.880 0.005 260);
-  --radius: 0.5rem;
-  --sidebar: oklch(0.970 0.002 260);
-  --sidebar-foreground: oklch(0.200 0.005 260);
-  --sidebar-primary: oklch(0.480 0.180 15);
-  --sidebar-primary-foreground: oklch(0.985 0.005 15);
-  --sidebar-accent: oklch(0.930 0.012 240);
-  --sidebar-accent-foreground: oklch(0.200 0.005 260);
-  --sidebar-border: oklch(0.900 0.002 260);
-  --sidebar-ring: oklch(0.480 0.180 15);
+  --background: oklch(0.892 0.048 222); /* the board: the blue printers draw with, because it never prints */
+  --foreground: oklch(0.27 0.075 262); /* ink */
+  --card: oklch(1 0 0); /* the sheet */
+  --card-foreground: var(--foreground);
+  --popover: var(--card);
+  --popover-foreground: var(--foreground);
+  --primary: var(--foreground);
+  --primary-foreground: oklch(1 0 0);
+  --secondary: oklch(0.957 0.018 222);
+  --secondary-foreground: var(--foreground);
+  --muted: oklch(0.957 0.018 222);
+  --muted-foreground: oklch(0.45 0.05 258);
+  --accent: var(--muted);
+  --accent-foreground: var(--foreground);
+  --border: oklch(0.84 0.06 224); /* the ruled lines on the sheet */
+  --input: oklch(0.63 0.06 240);
+  --ring: oklch(0.52 0.155 252);
+  --pen: oklch(0.56 0.22 25);
+  --destructive: var(--pen);
+  --success: oklch(0.48 0.11 160);
+  --radius: 0.5625rem;
+  --margin-w: 20.25rem; /* the sheet's right margin, where the notes go */
 }
 
 .dark {
-  /* Dark mode: Graphite Crimson (see brand.md) */
-  --background: oklch(0.140 0.003 260);
-  --foreground: oklch(0.950 0.003 260);
-  --card: oklch(0.190 0.004 260);
-  --card-foreground: oklch(0.950 0.003 260);
-  --popover: oklch(0.210 0.004 260);
-  --popover-foreground: oklch(0.950 0.003 260);
-  --primary: oklch(0.660 0.190 15);
-  --primary-foreground: oklch(0.130 0.010 15);
-  --secondary: oklch(0.230 0.014 260);
-  --secondary-foreground: oklch(0.950 0.003 260);
-  --muted: oklch(0.210 0.004 260);
-  --muted-foreground: oklch(0.650 0.003 260);
-  --accent: oklch(0.250 0.014 236);
-  --accent-foreground: oklch(0.950 0.003 260);
-  --destructive: oklch(0.640 0.190 38);
-  --success: oklch(0.700 0.140 150);
-  --border: oklch(0.270 0.004 260);
-  --input: oklch(0.190 0.004 260);
-  --ring: oklch(0.660 0.190 15);
-  --chart-1: oklch(0.660 0.190 15);
-  --chart-2: oklch(0.700 0.003 260);
-  --chart-3: oklch(0.550 0.003 260);
-  --chart-4: oklch(0.400 0.003 260);
-  --chart-5: oklch(0.270 0.003 260);
-  --radius: 0.5rem;
-  --sidebar: oklch(0.190 0.004 260);
-  --sidebar-foreground: oklch(0.950 0.003 260);
-  --sidebar-primary: oklch(0.660 0.190 15);
-  --sidebar-primary-foreground: oklch(0.130 0.010 15);
-  --sidebar-accent: oklch(0.250 0.014 236);
-  --sidebar-accent-foreground: oklch(0.950 0.003 260);
-  --sidebar-border: oklch(0.270 0.004 260);
-  --sidebar-ring: oklch(0.660 0.190 15);
+  --background: oklch(0.355 0.082 256); /* the same board at night: a blueprint */
+  --foreground: oklch(0.945 0.018 230);
+  --card: oklch(0.215 0.045 260);
+  --primary-foreground: oklch(0.215 0.045 260);
+  --secondary: oklch(0.275 0.055 259);
+  --muted: oklch(0.275 0.055 259);
+  --muted-foreground: oklch(0.77 0.035 235);
+  --border: oklch(0.4 0.065 252);
+  --input: oklch(0.56 0.06 248);
+  --ring: oklch(0.8 0.11 230);
+  --pen: oklch(0.715 0.17 22);
+  --success: oklch(0.78 0.13 162);
 }
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border;
+  }
+  :focus-visible {
+    outline: 2.5px solid var(--ring);
+    outline-offset: 3px;
+  }
+  html {
+    @apply font-sans;
+    scroll-padding-top: 2rem;
   }
   body {
     @apply bg-background text-foreground;
   }
-  button:not(:disabled), [role="button"]:not(:disabled) {
+  p,
+  dd {
+    text-wrap: pretty; /* no single word left alone on the last line */
+  }
+  ::selection {
+    background: var(--foreground);
+    color: var(--card);
+  }
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
     cursor: pointer;
   }
-  html {
-    @apply font-sans;
+}
+
+@utility wrap {
+  margin-inline: auto;
+  width: 100%;
+  max-width: 77rem;
+  padding-inline: 1rem;
+  @media (width >= 48rem) {
+    padding-inline: 1.5rem;
   }
+}
+
+/* A sheet of paper. On wide screens one ruled line runs down it, and notes sit to the right of the line. */
+@utility sheet {
+  background-color: var(--card);
+  color: var(--card-foreground);
+  margin-inline: -1rem;
+  @media (width >= 48rem) {
+    margin-inline: 0;
+    border-radius: 0.25rem;
+  }
+  @media (width >= 64rem) {
+    background-image: linear-gradient(var(--border), var(--border));
+    background-repeat: no-repeat;
+    background-size: 1.5px 100%;
+    background-position: calc(100% - var(--margin-w)) 0;
+  }
+}
+
+/* A row of a sheet: content, then its note in the margin (underneath on small screens). */
+@utility sheet-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  @media (width >= 64rem) {
+    grid-template-columns: minmax(0, 1fr) var(--margin-w);
+  }
+}
+
+/* One stroke of the red pen. */
+@utility pen-stroke {
+  overflow: visible;
+  fill: none;
+  stroke: var(--pen);
+  stroke-width: 2.6px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }

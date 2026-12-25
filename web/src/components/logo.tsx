@@ -1,15 +1,19 @@
 import Link from "next/link";
 
-/** The wordmark: "Redline" with the red line under it. */
+import { PenLine } from "@/components/pen";
+
+/** The wordmark: "Redline", underlined by hand. */
 export function Logo() {
   return (
+    // Not prefetched: that would download the home page's handwriting font on every other page.
     <Link
       href="/"
-      className="group inline-flex items-center rounded-md py-2 text-base font-semibold tracking-tight focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+      prefetch={false}
+      className="inline-flex h-10 items-center rounded-sm text-[1.375rem] font-extrabold tracking-[-0.035em]"
     >
       <span className="relative">
         Redline
-        <span aria-hidden className="absolute inset-x-0 -bottom-1 h-0.5 rounded-full bg-primary" />
+        <PenLine className="absolute -bottom-1 -left-0.5 h-2 w-[calc(100%+0.375rem)]" />
       </span>
     </Link>
   );

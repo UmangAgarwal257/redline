@@ -1,0 +1,132 @@
+/* The marked-up code on the landing page. The pen draws its marks once, when the page loads. Committing the
+   suggestion wipes them away and turns the handwritten fix into code; undoing it brings them back. */
+
+.proof {
+  container-type: inline-size;
+}
+.proof-code {
+  font-size: min(1rem, 3.75cqi);
+  line-height: 1.9;
+  @media (width >= 48rem) {
+    font-size: min(1.25rem, calc((100cqi - 5.25rem) / 37.6));
+  }
+  @media (width >= 64rem) {
+    font-size: min(1.25rem, calc((100cqi - var(--margin-w) - 4.75rem) / 37.6));
+  }
+}
+
+.proof-target {
+  position: relative;
+}
+.proof-underline {
+  position: absolute;
+  bottom: -0.34em; /* below the underscores, so they stay readable */
+  left: -0.15em;
+  width: calc(100% + 0.2em);
+  height: 0.42em;
+}
+.proof-slot {
+  position: relative;
+  display: inline-block;
+  width: 0;
+}
+.proof-caret {
+  position: absolute;
+  top: 1.3em;
+  left: -0.42em;
+  width: 0.9em;
+  height: 0.84em;
+}
+.proof-fix {
+  position: absolute;
+  top: 0;
+  left: 0;
+  font-family: var(--recursive-pen), var(--recursive-text), sans-serif;
+  font-weight: 700;
+  font-variation-settings: "MONO" 0, "CASL" 1, "slnt" -15;
+  color: var(--pen);
+  white-space: pre;
+  transform: translate(-0.4em, -1.06em) rotate(-5deg) scale(1.5);
+  transform-origin: 0 60%;
+}
+.proof-leader {
+  position: absolute;
+  inset-block: 0;
+  left: 0.8em;
+  width: calc(100% - 0.8em + 1.15rem); /* over the ruled line, stopping just short of the comment */
+  height: 100%;
+}
+.proof-wipe {
+  clip-path: inset(-2em -3rem -2em -1em);
+}
+
+.proof[data-fixed] {
+  .proof-slot {
+    width: 2.4em; /* " + 1", at 0.6em a character */
+  }
+  .proof-fix {
+    font-weight: 400;
+    font-variation-settings: "MONO" 1, "CASL" 0, "slnt" 0;
+    color: inherit;
+    transform: translate(0.6em, 0);
+  }
+  .proof-wipe {
+    clip-path: inset(-2em -3rem -2em 105%);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .proof-slot {
+    transition: width 350ms cubic-bezier(0.3, 0, 0.1, 1);
+  }
+  .proof-fix {
+    transition:
+      transform 450ms cubic-bezier(0.3, 0, 0.1, 1),
+      font-variation-settings 450ms cubic-bezier(0.3, 0, 0.1, 1),
+      font-weight 450ms cubic-bezier(0.3, 0, 0.1, 1),
+      color 300ms ease-out 150ms;
+  }
+  .proof-wipe {
+    transition: clip-path 300ms cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  .proof[data-intro] {
+    .proof-underline {
+      animation: pen-draw 450ms cubic-bezier(0.4, 0, 0.3, 1) 500ms backwards;
+    }
+    .proof-caret {
+      animation: pen-draw 180ms ease-out 980ms backwards;
+    }
+    .proof-fix {
+      animation: pen-write 280ms ease-out 1180ms backwards;
+    }
+    .proof-leader {
+      animation: pen-draw 420ms cubic-bezier(0.4, 0, 0.3, 1) 1480ms backwards;
+    }
+    .proof-comment {
+      animation: pen-note 350ms ease-out 1780ms backwards;
+    }
+  }
+}
+
+@keyframes pen-draw {
+  from {
+    clip-path: inset(-2em 105% -2em -1em);
+  }
+  to {
+    clip-path: inset(-2em -3rem -2em -1em);
+  }
+}
+@keyframes pen-write {
+  from {
+    clip-path: inset(-0.5em 100% -0.5em -0.5em);
+  }
+  to {
+    clip-path: inset(-0.5em);
+  }
+}
+@keyframes pen-note {
+  from {
+    opacity: 0;
+  }
+}

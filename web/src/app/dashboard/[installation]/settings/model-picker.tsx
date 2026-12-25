@@ -4,6 +4,7 @@ import { useActionState, useId, useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import { NativeSelect } from "@/components/ui/native-select";
 
 import { switchModel, type KeyFormState } from "./actions";
 
@@ -31,49 +32,49 @@ export function ModelPicker({ installationId, current, suggested, others }: Prop
   const chosen = choice === OTHER ? other : choice;
 
   return (
-    <form action={action} className="max-w-xl space-y-4" aria-busy={pending}>
+    <form action={action} aria-busy={pending}>
       {/* React resets the form after each submission. Rebuilding the choices keeps the picked one selected if it failed. */}
-      <fieldset key={state.round ?? 0} className="space-y-2">
+      <fieldset key={state.round ?? 0}>
         <legend className="sr-only">Model</legend>
         {suggested.map((m) => (
           <Option key={m.id} value={m.id} checked={choice === m.id} onChange={setChoice} current={m.id === current}>
-            <span className="font-mono text-sm">{m.id}</span>
-            {m.note && <span className="block text-xs text-muted-foreground">{m.note}</span>}
+            <span className="font-mono font-semibold wrap-anywhere">{m.id}</span>
+            {m.note && <span className="mt-0.5 block text-[0.9375rem] leading-6 text-muted-foreground">{m.note}</span>}
           </Option>
         ))}
         {others.length > 0 && (
-          <Option value={OTHER} checked={choice === OTHER} onChange={setChoice} current={!inSuggested}>
-            <span className="text-sm">Another model</span>
-            {choice === OTHER && (
+          <Option
+            value={OTHER}
+            checked={choice === OTHER}
+            onChange={setChoice}
+            current={!inSuggested}
+            details={
               <>
                 <label htmlFor={selectId} className="sr-only">
                   Choose a model
                 </label>
-                <select
-                  id={selectId}
-                  defaultValue={other}
-                  onChange={(e) => setOther(e.target.value)}
-                  className="mt-2 h-9 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
-                >
+                <NativeSelect id={selectId} defaultValue={other} onChange={(e) => setOther(e.target.value)} className="font-mono">
                   {others.map((id) => (
                     <option key={id} value={id}>
                       {id}
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
               </>
-            )}
+            }
+          >
+            <span className="font-semibold">Another model</span>
           </Option>
         )}
       </fieldset>
       <input type="hidden" name="model" value={chosen} />
       {state.status === "error" && state.message && (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="mt-4 text-[0.9375rem] text-destructive">
           {state.message}
         </p>
       )}
-      <Button type="submit" disabled={pending || !chosen || chosen === current}>
-        {pending ? "Switching…" : chosen === current ? "In use" : `Switch to ${chosen}`}
+      <Button type="submit" className="mt-5 max-w-full" disabled={pending || !chosen || chosen === current}>
+        <span className="truncate">{pending ? "Switching…" : chosen === current ? "Switch model" : `Switch to ${chosen}`}</span>
       </Button>
     </form>
   );
@@ -84,21 +85,32 @@ function Option({
   checked,
   current,
   onChange,
+  details,
   children,
 }: {
   value: string;
   checked: boolean;
   current: boolean;
   onChange: (v: string) => void;
+  /** Shown under the option while it's picked. */
+  details?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
-    <label className="flex cursor-pointer gap-3 rounded-lg border p-4 transition-colors hover:bg-muted/50 has-checked:border-primary has-focus-visible:ring-3 has-focus-visible:ring-ring/50">
-      <input type="radio" name="model-choice" value={value} checked={checked} onChange={() => onChange(value)} className="mt-1 accent-primary" />
-      <span className="min-w-0 flex-1">
-        {children}
-        {current && <span className="mt-1 block text-xs font-medium text-primary">In use now</span>}
-      </span>
-    </label>
+    <div className="border-t last:border-b">
+      <label className="group flex cursor-pointer gap-4 py-4">
+        <input
+          type="radio"
+          name="model-choice"
+          value={value}
+          checked={checked}
+          onChange={() => onChange(value)}
+          className="mt-0.5 size-5 shrink-0 appearance-none rounded-full border-[1.5px] border-input group-hover:border-primary checked:border-6 checked:border-primary"
+        />
+        <span className="min-w-0 flex-1">{children}</span>
+        {current && <span className="text-[0.9375rem] leading-6 font-semibold whitespace-nowrap text-success">In use</span>}
+      </label>
+      {details && checked && <div className="-mt-1 pb-4 pl-9">{details}</div>}
+    </div>
   );
 }

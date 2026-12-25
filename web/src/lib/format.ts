@@ -22,6 +22,6 @@ export function usd(value: number): string {
   return `$${value.toFixed(2)}`;
 }
 
-export function plural(n: number, word: string): string {
-  return `${n.toLocaleString("en")} ${word}${n === 1 ? "" : "s"}`;
+export function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
 }

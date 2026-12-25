@@ -1,91 +1,77 @@
-# Brand: Redline
+# How Redline looks
 
-An AI reviewer that catches bugs in your pull requests and suggests fixes you can commit in one click.
+A printer's proof. Before a book is printed, a proof comes back on a white sheet, and an editor marks the
+mistakes on it in red pen, with notes in the margin. That's what Redline does to a pull request, so the
+site looks like one: a white sheet on a pale blue board, notes in the right margin, and a red pen.
 
-_Set up with the `brand-design` skill on 2026-12-23._
+## Red is the pen
 
-## Palette: Graphite Crimson
+Red means one thing on every page: Redline marked this, or something is wrong here. That's a bug in the
+code on the home page, a tally stroke for each comment in the review list, the line where the spending
+limit sits, and an error under a field. The line under the logo is the pen's too. Don't use it for links or
+decoration. The only button that gets it is the last step before something is deleted.
 
-**Vibe:** minimal · serious · one red accent
-**Category:** ai/tech
+Everything else you read or press is ink.
 
-Neutral graphite surfaces so code and review comments lead; crimson only where it matters (the logo,
-the main action, key numbers). Errors use a separate red-orange so they never look like the brand.
+## Colors
 
-### Seeds
+The board is "non-photo blue", the blue printers draw guide lines in because it doesn't show up in print.
+At night the sheet goes dark and the board becomes a blueprint. All of them are set once, in
+`src/app/globals.css`; use the names, never the values.
 
-| Role | Light | Dark |
-|---|---|---|
-| bg-base | `oklch(0.980 0.002 260)` · `#F8F8FA` | `oklch(0.140 0.003 260)` · `#08090A` |
-| bg-elevated | `oklch(1.000 0.000 0)` · `#FFFFFF` | `oklch(0.190 0.004 260)` · `#131416` |
-| primary | `oklch(0.480 0.180 15)` · `#AB153B` | `oklch(0.660 0.190 15)` · `#EF546C` |
-| primary-soft | `oklch(0.640 0.120 15)` · `#CA6B74` | `oklch(0.780 0.120 15)` · `#FA969F` |
-| fg-base | `oklch(0.200 0.005 260)` · `#151618` | `oklch(0.950 0.003 260)` · `#EDEEF0` |
+| Token | Light | Dark | What it's for |
+|---|---|---|---|
+| `background` | `#BAE3F2` | `#1C3C66` | The board, behind everything |
+| `card` | `#FFFFFF` | `#0D192E` | The sheet |
+| `foreground`, `primary` | `#11254B` | `#E1EFF7` | Ink: text and main buttons |
+| `muted-foreground` | `#445671` | `#A0B8C8` | Notes and details, only on the sheet |
+| `border` | `#A0D4E8` | `#2D4A6A` | Ruled lines on the sheet |
+| `input` | `#688EAA` | `#587896` | Edges of fields, unmarked tally strokes |
+| `pen`, `destructive` | `#D81327` | `#FB7172` | The red pen |
+| `success` | `#007047` | `#5DD19E` | Fixed, saved, in use |
 
-### Tokens
+Every pair in use passes WCAG AA in both themes: 4.5:1 or more for text, 3:1 or more for lines and fields.
+The closest is red text on its own pale tint, at 4.6:1. Check again after changing a color.
 
-The full shadcn token set lives in `src/app/globals.css` (`:root` for light, `.dark` for dark). The
-original shadcn theme is backed up at `src/app/globals.css.bak`.
+## Type
 
-| Token | Light | Dark |
-|---|---|---|
-| `--background` | `oklch(0.980 0.002 260)` | `oklch(0.140 0.003 260)` |
-| `--foreground` | `oklch(0.200 0.005 260)` | `oklch(0.950 0.003 260)` |
-| `--primary` | `oklch(0.480 0.180 15)` | `oklch(0.660 0.190 15)` |
-| `--primary-foreground` | `oklch(0.985 0.005 15)` | `oklch(0.130 0.010 15)` |
-| `--destructive` | `oklch(0.550 0.190 38)` | `oklch(0.640 0.190 38)` |
+One family, [Recursive](https://www.recursive.design), in three voices:
 
-### Contrast (WCAG AA: 4.5:1 for text, 3:1 for large text and UI)
+- **Text:** `font-sans`. Headings are 800 weight with tight spacing.
+- **Code and model names:** `font-mono`, the same letters on a fixed grid.
+- **The pen's handwriting:** `font-pen`, slanted and casual. Only for words the pen wrote, on the home page.
 
-| Pair | Light | Dark |
-|---|---|---|
-| foreground on background | 17.1:1 | 17.2:1 |
-| foreground on card | 18.1:1 | 16.0:1 |
-| muted-foreground on background | 7.0:1 | 6.2:1 |
-| muted-foreground on card | 7.4:1 | 5.7:1 |
-| primary-foreground on primary | 6.9:1 | 5.9:1 |
-| primary on background | 6.8:1 | 5.8:1 |
-| destructive on background | 5.0:1 | 5.5:1 |
-| destructive on card | 5.3:1 | 5.1:1 |
+It's one variable font, which is what lets the handwritten "+ 1" turn into code when you commit the
+suggestion.
 
-## Typography: Geist + Geist Mono
+The two files in `src/app/fonts/` are cut from the full font with
+[fontTools](https://github.com/fonttools/fonttools), to keep them small: `recursive-text.woff2` keeps the
+weight and mono axes, with basic and accented Latin; `recursive-pen.woff2` also keeps the casual and slant
+axes, with basic Latin only. A character outside those falls back to the system font. Recursive is free to
+use under the SIL Open Font License, in `src/app/fonts/OFL.txt`.
 
-- **Display and body:** Geist
-- **Mono (code, diffs, numbers):** Geist Mono
+## Layout
 
-Loaded with `next/font/google` in `src/app/layout.tsx` as `--font-sans` and `--font-geist-mono`
-(Tailwind: `font-sans`, `font-mono`).
+- Each page is a title on the board, then one sheet. No cards inside the sheet: thin ruled lines separate
+  rows.
+- On wide screens a line runs down the sheet. The content sits left of it; what explains the content sits
+  right of it, level with what it explains. A page's main button lines up with that margin too.
+- On small screens the sheet fills the width, and notes go under their heading.
 
-| Role | Class | Use |
-|---|---|---|
-| Display | `text-5xl font-semibold tracking-tight` | Hero only, one per page |
-| H1 | `text-3xl font-semibold tracking-tight` | Page title |
-| H2 | `text-xl font-semibold` | Section |
-| H3 | `text-base font-medium` | Card title |
-| Body | `text-sm` | Default UI text |
-| Reading | `text-base leading-7` | Long text |
-| Caption | `text-xs text-muted-foreground` | Meta, timestamps |
-| Mono | `font-mono tabular-nums` | Code, diffs, numbers that change |
+`sheet`, `sheet-row` and `wrap` in `globals.css` do this.
 
-## Gradients (not used)
+The picture people see when the link is shared, `src/app/opengraph-image.png`, is the top of the home page
+at 1200 × 630 pixels. Take it again when the headline or the example changes.
 
-The mood is minimal and serious; gradients would fight it.
+## Motion
 
-## Tone and voice
+One moment: when the home page loads, the pen marks the bug. After that, things only move in answer to a
+click, or while something loads. With reduced motion turned on, the marks are there from the start.
 
-**Use:** direct, specific, number-forward. Say what Redline does and what happens, in short active
-sentences. One idea per sentence. Numbers over adjectives ("81% of real bugs", not "catches most bugs").
+## Words
 
-**Avoid:** hype (revolutionary, supercharge, unleash, game-changing), "simply", "just", "easy",
-"powerful", "seamless", exclamation marks, emoji in product copy.
+Say what Redline does and what happens next, in short sentences. Numbers over adjectives: "81% of real
+bugs", not "catches most bugs". A button names its action: "Raise the limit", not "Continue". When
+something fails, say what happened, whether anything changed, and what to do.
 
-**Example:** "Found 2 bugs in this pull request. Both come with a fix you can commit."
-
-## Dos and don'ts
-
-**Do:** use the tokens (`bg-background`, `text-foreground`, `bg-primary`) everywhere; keep crimson rare
-(one primary action per view); use `font-mono tabular-nums` for code and changing numbers; check every
-screen in light and dark mode.
-
-**Don't:** hardcode colors in components; use crimson for errors or warnings (that's `destructive`);
-use `transition: all`; override tokens per component (fix them in `globals.css` once).
+No hype, no exclamation marks, no emoji, and no labels in capitals.

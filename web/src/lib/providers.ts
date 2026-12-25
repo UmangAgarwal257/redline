@@ -14,9 +14,9 @@ export type Provider = {
 
 /** What to say about a suggested model when choosing between them. */
 export const MODEL_NOTES: Record<string, string> = {
-  "anthropic/claude-sonnet-5-6": "Recommended. Caught 81% of real bugs in our tests, about 1 cent per review.",
-  "anthropic/claude-opus-5-6": "Anthropic's larger model. About twice the cost per review.",
-  "anthropic/claude-haiku-5-5": "Fastest and cheapest, a fraction of a cent per review. Not yet tested on our benchmark.",
+  "anthropic/claude-sonnet-5-6": "Recommended. Caught 81% of real bugs in our tests. A small pull request costs 1 to 4 cents.",
+  "anthropic/claude-opus-5-6": "Anthropic's larger model. Costs about twice as much. Not tested on our benchmark yet.",
+  "anthropic/claude-haiku-5-5": "The fastest and cheapest: a small pull request costs well under 1 cent. Not tested on our benchmark yet.",
 };
 
 export const PROVIDERS: Provider[] = [

@@ -1,0 +1,1 @@
+Redline: catch bugs in pull requests before your reviewers do. A line of code marked in red pen, with the fix written in.
