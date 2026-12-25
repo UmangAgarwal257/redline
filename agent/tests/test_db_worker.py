@@ -684,3 +684,60 @@ def test_past_review_costs_are_copied_into_usage_once(conn):
     db.init_schema(conn)
     db.init_schema(conn)  # runs on every start: must not copy twice
     assert conn.execute("SELECT count(*) AS n, sum(cost_usd) AS usd FROM model_usage").fetchone() == {"n": 1, "usd": 0.25}
+
+
+# --------------------------------------------- one bad job never stops the rest
+
+
+def test_a_file_that_is_not_utf8_is_reviewed(conn, playground):
+    repo, clone_base, base_sha, _, fake = playground
+    (repo / "stats.py").write_bytes((HEAD + "\nNAME = 'caf\u00e9'\n").encode("latin-1"))
+    subprocess.run(["git", "-C", str(repo), "commit", "-qam", "latin-1"], check=True)
+    subprocess.run(["git", "-C", str(repo), "update-ref", "refs/pull/1/head", "pr"], check=True)
+    head_sha = subprocess.run(["git", "-C", str(repo), "rev-parse", "pr"], capture_output=True, text=True).stdout.strip()
+    fake.head_sha = head_sha
+    db.enqueue(conn, 99, "octo/app", 1, head_sha, base_sha, payload={"action": "opened"})
+    make_worker(conn, fake, clone_base).run_once()
+    assert conn.execute("SELECT status FROM jobs").fetchone()["status"] == "done"
+    assert len(fake.posted("/reviews")) == 1
+
+
+def test_an_unexpected_error_fails_one_job_and_the_worker_goes_on(conn, playground, monkeypatch):
+    repo, clone_base, base_sha, head_sha, fake = playground
+    db.enqueue(conn, 99, "octo/app", 1, head_sha, base_sha, payload={"action": "opened"})
+    db.enqueue(
+        conn,
+        99,
+        "octo/app",
+        1,
+        head_sha,
+        base_sha,
+        kind="command",
+        payload={"command": "ask", "args": "why?", "comment_id": 600, "source": "issue_comment"},
+        dedupe_key="600",
+    )
+    worker = make_worker(conn, fake, clone_base)
+    process = worker.process
+
+    def first_job_breaks(job):
+        if job.kind == "pr_event":
+            raise RuntimeError("internal detail")
+        return process(job)
+
+    monkeypatch.setattr(worker, "process", first_job_breaks)
+    assert worker.run_once() and worker.run_once()
+    broken, asked = conn.execute("SELECT status, error, attempts FROM jobs ORDER BY id").fetchall()
+    assert broken == {"status": "failed", "error": "unexpected error: RuntimeError", "attempts": 1}  # not retried
+    assert asked["status"] == "done"
+    [status] = [b for b in fake.posted(head_sha) if b and b.get("state") == "error"]
+    assert status["description"] == "Review failed: something went wrong on Redline's side"
+
+
+def test_a_job_that_keeps_killing_the_worker_is_given_up(conn):
+    db.enqueue(conn, 1, "o/r", 1, "a", "b")
+    for attempt in range(1, db.MAX_ATTEMPTS + 1):
+        assert db.claim(conn).attempts == attempt
+        conn.execute("UPDATE jobs SET updated_at = now() - interval '1 hour'")  # the worker died mid-job
+        db.recover_stuck(conn)
+    assert conn.execute("SELECT status FROM jobs").fetchone()["status"] == "failed"
+    assert db.claim(conn) is None

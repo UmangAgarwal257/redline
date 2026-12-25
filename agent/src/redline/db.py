@@ -234,14 +234,21 @@ def fail(conn, job: Job, error: str) -> str:
 
 
 def recover_stuck(conn, older_than_minutes: int = 15) -> int:
-    """Requeue jobs left 'running' by a worker that crashed."""
+    """Requeue jobs left 'running' by a worker that died, and return how many.
+
+    A job that was running every time the worker died (say, a PR too big for its memory) is
+    given up after MAX_ATTEMPTS, so it can't keep taking the worker down.
+    """
     rows = conn.execute(
-        """UPDATE jobs SET status = 'queued', updated_at = now()
-           WHERE status = 'running' AND updated_at < now() - make_interval(mins => %s)
-           RETURNING id""",
-        (older_than_minutes,),
+        """UPDATE jobs
+           SET status = CASE WHEN attempts >= %(max)s THEN 'failed' ELSE 'queued' END,
+               error = CASE WHEN attempts >= %(max)s THEN 'gave up: the worker died on every attempt' ELSE error END,
+               updated_at = now()
+           WHERE status = 'running' AND updated_at < now() - make_interval(mins => %(minutes)s)
+           RETURNING status""",
+        {"max": MAX_ATTEMPTS, "minutes": older_than_minutes},
     ).fetchall()
-    return len(rows)
+    return sum(r["status"] == "queued" for r in rows)
 
 
 def save_review(

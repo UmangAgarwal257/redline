@@ -72,6 +72,7 @@ def git_diff(repo: Path, base: str, head: str, *, base_is_merge_base: bool = Fal
         ["git", "-C", str(repo), "diff", "--no-color", "--no-ext-diff", "-U3", spec],
         capture_output=True,
         text=True,
+        errors="replace",  # not every repository is UTF-8
         check=True,
     )
     return result.stdout

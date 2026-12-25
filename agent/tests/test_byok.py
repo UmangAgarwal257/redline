@@ -86,3 +86,22 @@ def test_feedback_helpers():
     assert suggestion_applied("for i in range(n):", after, after) is False  # was already there
     assert suggestion_applied("", before, after) is None  # deleting lines: can't tell
     assert suggestion_applied("x = 1", before, None) is None
+
+
+def test_posted_errors_never_quote_a_key_or_a_token(tmp_path, monkeypatch):
+    import subprocess
+
+    from redline import worker
+    from redline.core.llm import LLMError
+
+    rejected = LLMError("openai/gpt-6: Incorrect API key provided: sk-proj-********WXYZ. You can find your API key at ...")
+    assert worker._describe(rejected) == "openai/gpt-6: Incorrect API key provided: <key>. You can find your API key at ..."
+
+    def hangs(cmd, **kwargs):
+        raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+
+    monkeypatch.setattr(worker.subprocess, "run", hangs)
+    with pytest.raises(subprocess.CalledProcessError) as stuck:
+        worker.Checkout(tmp_path, "https://github.test/o/r.git", "ghs_token", 1).git("fetch", "-q")
+    assert worker._describe(stuck.value) == f"git failed: fetch took longer than {worker.GIT_TIMEOUT}s"
+    assert "Authorization" not in str(stuck.value)

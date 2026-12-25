@@ -20,6 +20,7 @@ more throughput: the queue hands each one a different job.
 import base64
 import logging
 import os
+import re
 import signal
 import subprocess
 import tempfile
@@ -56,6 +57,10 @@ from redline.tools import PRContext, ask, changelog, describe, improve, testgen
 
 log = logging.getLogger("redline.worker")
 
+GIT_TIMEOUT = 300  # seconds; a stuck fetch must not hold up every other account
+# Providers quote part of a rejected key in their errors, and Redline posts those errors on pull requests.
+KEY_LIKE = re.compile(r"\b(?:sk|gsk|xai|fw)[-_][\w*-]{4,}|\bAIza[\w*-]{4,}")
+
 
 class Skip(Exception):
     """The job no longer needs doing."""
@@ -77,7 +82,12 @@ class Checkout:
         if self.token:
             basic = base64.b64encode(f"x-access-token:{self.token}".encode()).decode()
             auth = ["-c", f"http.extraHeader=Authorization: Basic {basic}"]
-        result = subprocess.run(["git", "-C", str(self.workdir), *auth, *args], capture_output=True, text=True, check=check)
+        cmd = ["git", "-C", str(self.workdir), *auth, *args]
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True, errors="replace", check=check, timeout=GIT_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            # Reported as a plain git failure: the timeout's own message quotes the command, token included.
+            raise subprocess.CalledProcessError(-1, "git", stderr=f"{args[0]} took longer than {GIT_TIMEOUT}s") from None
         return result.stdout.strip()
 
     def fetch(self, base_sha: str, head_sha: str) -> str:
@@ -120,7 +130,8 @@ class Checkout:
         )
 
     def read(self, ref: str, path: str) -> str | None:
-        result = subprocess.run(["git", "-C", str(self.workdir), "show", f"{ref}:{path}"], capture_output=True, text=True)
+        cmd = ["git", "-C", str(self.workdir), "show", f"{ref}:{path}"]
+        result = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
         return result.stdout if result.returncode == 0 else None
 
     def materialize(self, ref: str) -> None:
@@ -150,6 +161,7 @@ class Checkout:
             ],
             capture_output=True,
             text=True,
+            errors="replace",
         )
         for row in result.stdout.splitlines():
             path = row.split(":", 1)[1]
@@ -238,6 +250,14 @@ class Worker:
             log.warning("job %s failed (%s): %s", job.id, state, message)
             if state == "failed":
                 self._report_failure(job, message)
+        except psycopg.OperationalError:
+            raise  # the database is unreachable: run_forever waits for it to come back
+        except Exception as exc:  # noqa: BLE001
+            # An odd repository or a bug may cost one job, never the worker that every account shares.
+            # Not retried: it would most likely fail the same way, and the account pays for each try.
+            log.exception("job %s: unexpected error", job.id)
+            db.finish(self.conn, job.id, "failed", f"unexpected error: {type(exc).__name__}")
+            self._report_failure(job, "something went wrong on Redline's side")
         return True
 
     # --------------------------------------------------------------- dispatch
@@ -544,7 +564,7 @@ class _Run:
 def _describe(exc: Exception) -> str:
     if isinstance(exc, subprocess.CalledProcessError):
         return f"git failed: {(exc.stderr or '').strip()[:200]}"
-    return str(exc)[:300]
+    return KEY_LIKE.sub("<key>", str(exc))[:300]
 
 
 def main() -> None:
